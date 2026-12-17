@@ -18,4 +18,4 @@ MuJoCo에서 Doosan A0912와 Robotiq 2F-85로 바닥의 원형 핀을 집어 고
 
 XY 오차 기준을 적용해 학습에 쓰지 않은 위치 6곳에서 두 자세를 각각 시험했다. 전문가는 12/12, 학습 정책은 7/12에 성공했다. [시도별 결과와 실패 분석](docs/evaluation.md)에서 같은 배치에 관절 명령 변화량을 제한한 실험도 비교할 수 있다.
 
-[설치 및 실행](docs/run.md) · [기능별 문서](docs/README.md) · [성공 기준](docs/requirements.md#fr-02) · [변경 이력](docs/changelog.md)
+[설치 및 실행](docs/run.md) · [MuJoCo Viewer](docs/viewer.md) · [기능별 문서](docs/README.md) · [성공 기준](docs/requirements.md#fr-02) · [변경 이력](docs/changelog.md)
