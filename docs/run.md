@@ -44,3 +44,20 @@ python -m mujoco.viewer --mjcf=build/robot/robot.xml
 ```
 
 영상 경로는 `build/robot/grasp.mp4`다. Viewer에서는 모델만 열리며 파지 검사가 자동 재생되지는 않는다.
+
+## 원형 홀과 성공 판정 검사
+
+로봇 모델을 생성한 뒤 [작업 환경](task.md)을 확인한다.
+
+```bash
+python check_task.py
+```
+
+`build/robot/task.xml`을 생성한 뒤 초기 위치, 실패 사례, 기준 배치의 고정 궤적을 검사한다. 마지막 출력은 `Peg-in-hole task checks OK`다. 다음 명령은 작업 카메라 검사와 동작 녹화를 추가한다.
+
+```bash
+MUJOCO_GL=egl python check_task.py --camera --video
+xdg-open build/robot/insertion.mp4
+```
+
+`--camera`는 초기 장면의 핀과 소켓 가시성을 확인한다. `--video`는 별도 시점으로 팔 전체와 작업부를 나란히 녹화한다. 두 옵션은 독립적으로 사용 가능하다.

@@ -1,7 +1,6 @@
 """FR-01: check the URDF conversion and exercise a physical grasp in MuJoCo."""
 
 import argparse
-import subprocess
 import xml.etree.ElementTree as ET
 
 import mujoco as mj
@@ -9,9 +8,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from build_robot import OUT
+from peg_task import HIGH, base_scene, gap_mm
+from record import record
 
-# Joint targets in radians, pinch site near (0.60, -0.10, z), in metres.
-HIGH = np.array([-0.2292, 0.3441, 1.8526, 0.0005, 0.9447, 2.9119])
 LOW = np.array([-0.2292, 0.4721, 1.9176, 0.0006, 0.7517, 2.9118])
 
 
@@ -56,47 +55,11 @@ def check_joints(model):
 
 
 def make_scene():
-    root = ET.parse(OUT / "robot.xml").getroot()
-    world = root.find("worldbody")
-    visual = ET.SubElement(root, "visual")
-    ET.SubElement(visual, "global", offwidth="1280", offheight="720")
-    ET.SubElement(visual, "headlight", ambient=".44 .44 .44", diffuse=".43 .43 .43")
-    ET.SubElement(visual, "quality", shadowsize="2048", offsamples="2")
-    ET.SubElement(visual, "rgba", haze=".24 .3 .36 1")
-    ET.SubElement(
-        world,
-        "light",
-        pos="0.4 -0.6 1.6",
-        dir="-.4 .7 -1",
-        directional="true",
-        diffuse=".55 .55 .55",
-    )
-    ET.SubElement(
-        world, "geom", name="floor", type="plane", size="0 0 .01", rgba=".19 .24 .29 1"
-    )
-    pin = ET.SubElement(world, "body", name="pin", pos=".6 -.1 .035")
-    ET.SubElement(pin, "freejoint")
-    ET.SubElement(
-        pin,
-        "geom",
-        name="pin",
-        type="cylinder",
-        size=".015 .035",
-        mass=".060",
-        rgba="1 .42 .06 1",
-    )
+    root = base_scene()
     path = OUT / "check.xml"
     ET.indent(root)
     ET.ElementTree(root).write(path, encoding="utf-8")
     return mj.MjModel.from_xml_path(str(path))
-
-
-def gap_mm(data):
-    centers = data.geom("left_pad1").xpos - data.geom("right_pad1").xpos
-    thickness = sum(
-        data.model.geom(f"{side}_pad1").size[1] for side in ("left", "right")
-    )
-    return 1000 * (np.linalg.norm(centers) - thickness)
 
 
 def check_empty(model):
@@ -160,58 +123,6 @@ def grasp(model, render=None):
     print("Two-pad grasp, lift, hold and release OK")
 
 
-def record(model):
-    overview, detail = mj.MjvCamera(), mj.MjvCamera()
-    for cam, target, distance, azimuth, elevation in [
-        (overview, [0.59, 0.14, 0.34], 1.42, 109, -24),
-        (detail, [0.60, -0.10, 0.115], 0.44, 100, -25),
-    ]:
-        mj.mjv_defaultCamera(cam)
-        cam.lookat[:] = target
-        cam.distance, cam.azimuth, cam.elevation = distance, azimuth, elevation
-    path = OUT / "grasp.mp4"
-    cmd = [
-        "ffmpeg",
-        "-loglevel",
-        "error",
-        "-y",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-s",
-        "1280x720",
-        "-r",
-        "25",
-        "-i",
-        "-",
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-movflags",
-        "+faststart",
-        str(path),
-    ]
-    with (
-        mj.Renderer(model, 720, 1280) as renderer,
-        subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc,
-    ):
-
-        def frame(data):
-            renderer.update_scene(data, camera=overview)
-            pixels = renderer.render()
-            renderer.update_scene(data, camera=detail)
-            pixels[26:694, 838:1262] = (158, 179, 192)
-            pixels[28:692, 840:1260] = renderer.render()[28:692, 430:850]
-            proc.stdin.write(pixels.tobytes())
-
-        grasp(model, frame)
-    if proc.returncode:
-        raise RuntimeError("ffmpeg failed")
-    print(path)
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--video", action="store_true")
@@ -225,6 +136,6 @@ if __name__ == "__main__":
     check_empty(robot)
     scene = make_scene()
     if args.video:
-        record(scene)
+        record(scene, grasp, OUT / "grasp.mp4", ([0.60, -0.10, 0.115], 0.44, 100, -25))
     else:
         grasp(scene)
