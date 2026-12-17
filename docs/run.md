@@ -67,20 +67,21 @@ xdg-open build/robot/insertion.mp4
 환경 설치와 `python build_robot.py` 실행 후 저장소 루트에서 진행한다. 기본 실행에는 렌더링이 필요 없다.
 
 ```bash
-# 임의 배치 한 번
-python expert.py --seed 4
+# 기립·수평을 매회 50% 확률로 선택
+python expert.py --mode mixed --seed 0 --episodes 10
 
-# 작업 범위 모서리의 IK와 같은 시드에서 행동 재생 검사
+# 같은 XY에서 자세별 15회 비교
+python expert.py --mode upright --seed 0 --episodes 15
+python expert.py --mode lying --seed 0 --episodes 15
+
+# 작업 범위 모서리의 IK와 두 자세의 행동 재생 검사
 python check_expert.py
-
-# 시드 0부터 29까지 일괄 실행
-python expert.py --seed 0 --episodes 30
 ```
 
-[전문가](expert.md)의 시도별 결과는 `build/robot/expert_0_30.csv`처럼 시작 시드와 횟수로 구분한다. 같은 인자로 다시 실행하면 이전 CSV를 덮어쓴다. 실패한 시도도 기록하고 배치를 마친 뒤 하나라도 실패했으면 종료 코드 1을 반환한다.
+[전문가](expert.md)의 시도별 결과는 `build/robot/expert_lying_0_15.csv`처럼 모드, 시작 시드, 횟수로 구분한다. 기본 모드는 `mixed`다. 같은 인자로 다시 실행하면 이전 CSV를 덮어쓴다. 실패한 시도도 기록하고 배치를 마친 뒤 하나라도 실패했으면 종료 코드 1을 반환한다.
 
 ```bash
 # 선택 사항. 여러 시드를 지정해도 첫 번째 시드만 녹화한다.
-MUJOCO_GL=egl python expert.py --seed 4 --video
-xdg-open build/robot/expert_4.mp4
+MUJOCO_GL=egl python expert.py --mode lying --seed 6 --video
+xdg-open build/robot/expert_lying_6.mp4
 ```

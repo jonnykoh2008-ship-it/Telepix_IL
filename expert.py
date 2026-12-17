@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 import mujoco as mj
 import numpy as np
 from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
 
 from build_robot import OUT
 from peg_task import HIGH, Score, apply_action, build_task, measure, reset
@@ -19,15 +20,15 @@ class IKError(RuntimeError):
     """No joint-limited solution within the requested pose tolerance."""
 
 
-def solve(model, scratch, xyz, initial):
-    """Solve for pinch position and vertical flange orientation on scratch data."""
+def solve(model, scratch, xyz, initial, orientation=DOWN):
+    """Solve for pinch position and requested flange orientation on scratch data."""
 
     def residual(q):
         scratch.qpos[:6] = q
         # Site poses require the full position pass.
         mj.mj_fwdPosition(model, scratch)
         dx = scratch.site("pinch").xpos - xyz
-        dr = scratch.body("link_6").xmat - DOWN
+        dr = scratch.body("link_6").xmat - orientation
         return np.r_[dx, 0.2 * dr]
 
     result = least_squares(
@@ -48,10 +49,14 @@ class Stage:
 
 
 def plan(model, data):
-    """Read ground-truth XY once, before moving. Never alter the live state."""
+    """Use the initial physical pose only. Both ends of the pin are equivalent."""
     scratch = mj.MjData(model)
-    x, y = data.body("pin").xpos[:2]
+    pin = data.body("pin")
+    x, y = pin.xpos[:2]
     hx, hy = data.body("socket").xpos[:2]
+    axis = pin.xmat.reshape(3, 3)[:, 2]
+    if abs(axis[2]) < 0.5:
+        return plan_lying(model, scratch, pin.xpos, axis, hx, hy)
     above_pick = (x, y, 0.140)
     pick = (x, y, 0.046)
     above_hole = (hx, hy, 0.140)
@@ -72,6 +77,38 @@ def plan(model, data):
     ]
 
 
+def plan_lying(model, scratch, center, axis, hx, hy):
+    # The closing direction is local X. Align local -Y with the pin, then
+    # rotate -Y to vertical and point the flange horizontally toward -X.
+    angle = np.arctan2(axis[1], axis[0]) % np.pi
+    down = Rotation.from_euler("z", angle - np.pi / 2).as_matrix() @ DOWN.reshape(3, 3)
+    side = np.array([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
+    # Grip off-centre to leave room for the rim. The 5 mm X correction
+    # accounts for the pin sitting below the pinch site during pickup.
+    xy = center[:2] - 0.014 * down[:2, 1]
+    above = (*xy, 0.155)
+    pick = (*xy, 0.021)
+    turn = (hx + 0.005, hy, 0.19)
+    approach = (hx + 0.005, hy, 0.082)
+    place = (hx + 0.005, hy, 0.054)
+    q_above = solve(model, scratch, above, HIGH, down.ravel())
+    q_pick = solve(model, scratch, pick, q_above, down.ravel())
+    q_turn = solve(model, scratch, turn, HIGH, side.ravel())
+    q_approach = solve(model, scratch, approach, q_turn, side.ravel())
+    q_place = solve(model, scratch, place, q_approach, side.ravel())
+    return [
+        Stage("align", above, q_above, 0, 28),
+        Stage("approach", pick, q_pick, 0, 30),
+        Stage("grasp", pick, q_pick, 200, 19),
+        Stage("lift", above, q_above, 200, 30),
+        Stage("turn", turn, q_turn, 200, 54),
+        Stage("transfer", approach, q_approach, 200, 28),
+        Stage("insert", place, q_place, 200, 23),
+        Stage("release", place, q_place, 0, 19),
+        Stage("retreat", turn, q_turn, 0, 30),
+    ]
+
+
 def actions(start, stage):
     end = np.r_[stage.joints, stage.grip]
     for i in range(1, stage.ticks + 1):
@@ -84,6 +121,11 @@ class Result:
     seed: int
     x_mm: float
     y_mm: float
+    pose: str
+    z_mm: float
+    azimuth_deg: float | None
+    pregrasp_z_mm: float
+    pregrasp_tilt_deg: float
     outcome: str
     first_failure: str
     seconds: float
@@ -94,9 +136,13 @@ class Result:
     grasped: bool
 
 
-def run_expert(model, seed, observe=None):
+def run_expert(model, seed, observe=None, *, mode="mixed"):
     """Call observe(data, stage_name, action) immediately BEFORE each action."""
-    data = reset(model, seed)
+    data = reset(model, seed, mode=mode)
+    axis = data.body("pin").xmat.reshape(3, 3)[:, 2].copy()
+    lying = abs(axis[2]) < 0.5
+    z = data.body("pin").xpos[2] * 1000
+    pre_z = pre_tilt = float("nan")
     x, y = data.body("pin").xpos[:2] * 1000
     score = Score()
     failure = ""
@@ -109,6 +155,9 @@ def run_expert(model, seed, observe=None):
         failure = str(exc)
 
     for stage in stages:
+        if stage.name == "grasp":
+            pre_z = data.body("pin").xpos[2] * 1000
+            pre_tilt = m.tilt
         for action in actions(data.ctrl.copy(), stage):
             if observe is not None:
                 observe(data, stage.name, action)
@@ -126,6 +175,7 @@ def run_expert(model, seed, observe=None):
             "approach": pinch_error < 1,
             "grasp": m.grasped,
             "lift": score.lifted and m.grasped,
+            "turn": score.lifted and m.grasped,
             "transfer": score.lifted and m.grasped and m.error <= 0.005,
             "insert": score.inserted and m.grasped,
             "release": m.released and m.seated,
@@ -143,6 +193,11 @@ def run_expert(model, seed, observe=None):
         seed,
         x,
         y,
+        "lying" if lying else "upright",
+        z,
+        np.degrees(np.arctan2(axis[1], axis[0])) % 180 if lying else None,
+        pre_z,
+        pre_tilt,
         "failed" if failure else score.outcome,
         failure,
         data.time,
@@ -159,17 +214,24 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--episodes", type=int, default=1)
     parser.add_argument("--video", action="store_true", help="Record the first seed")
+    parser.add_argument(
+        "--mode", choices=("mixed", "upright", "lying"), default="mixed"
+    )
     args = parser.parse_args()
     if args.seed < 0 or args.episodes < 1:
         parser.error("Expected seed >= 0 and episodes >= 1")
     if not (OUT / "robot.xml").exists():
         parser.error("Run python build_robot.py first")
     model = build_task()
-    path = OUT / f"expert_{args.seed}_{args.episodes}.csv"
+    prefix = f"expert_{args.mode}"
+    path = OUT / f"{prefix}_{args.seed}_{args.episodes}.csv"
     wins = 0
+    counts = {"upright": [], "lying": []}
 
     def movie(model, frame):
-        return run_expert(model, args.seed, lambda data, stage, action: frame(data))
+        return run_expert(
+            model, args.seed, lambda data, stage, action: frame(data), mode=args.mode
+        )
 
     with path.open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=Result.__annotations__)
@@ -179,19 +241,23 @@ def main():
                 result = record(
                     model,
                     movie,
-                    OUT / f"expert_{seed}.mp4",
-                    ([0.60, 0, 0.095], 0.74, 166, -38),
+                    OUT / f"{prefix}_{seed}.mp4",
+                    ([0.60, 0, 0.105], 0.78, 35, -32),
                 )
             else:
-                result = run_expert(model, seed)
+                result = run_expert(model, seed, mode=args.mode)
             writer.writerow(asdict(result))
             file.flush()
+            counts[result.pose].append(result.outcome == "success")
             wins += result.outcome == "success"
             print(
-                f"seed={seed} {result.outcome} {result.first_failure} "
+                f"seed={seed} {result.pose} {result.outcome} {result.first_failure} "
                 f"error={result.error_mm:.3f} mm depth={result.depth_mm:.2f} mm",
                 flush=True,
             )
+    for pose, outcomes in counts.items():
+        if outcomes:
+            print(f"{pose}: {sum(outcomes)}/{len(outcomes)}")
     print(
         f"Expert success: {wins}/{args.episodes} ({wins / args.episodes:.1%}) | {path}"
     )

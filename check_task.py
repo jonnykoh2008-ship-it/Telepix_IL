@@ -12,6 +12,7 @@ from peg_task import (
     HEIGHT,
     HIGH,
     HOLE_XY,
+    PIN_RADIUS,
     PIN_XY,
     SPREAD,
     TIME_LIMIT,
@@ -66,17 +67,43 @@ def nominal(model, render=None):
 
 
 def check_starts(model):
-    positions = []
+    positions, angles, mixed_modes = set(), set(), set()
     for seed in range(20):
-        data = reset(model, seed)
-        xy = data.body("pin").xpos[:2].copy()
-        np.testing.assert_array_equal(xy, reset(model, seed).body("pin").xpos[:2])
+        mixed = reset(model, seed)
+        reference = mixed.joint("pin_joint").qpos.copy()
+        np.testing.assert_array_equal(
+            reference, reset(model, seed).joint("pin_joint").qpos
+        )
+        mixed_modes.add(reference[2])
+        xy = reference[:2]
         assert np.max(np.abs(xy - PIN_XY)) <= SPREAD
-        mj.mj_step(model, data, nstep=200)
-        assert measure(data).tilt < 1 and not measure(data).seated
-        positions.append(tuple(xy))
-    assert len(set(positions)) == 20
-    print("20 distinct, repeatable starts OK")
+        positions.add(tuple(xy))
+        for mode in ("upright", "lying"):
+            data = reset(model, seed, mode=mode)
+            initial = data.body("pin").xpos.copy()
+            axis = data.body("pin").xmat.reshape(3, 3)[:, 2].copy()
+            np.testing.assert_array_equal(initial[:2], xy)
+            np.testing.assert_array_equal(data.qvel, 0)
+            if mode == "lying":
+                assert initial[2] == PIN_RADIUS and abs(axis[2]) < 1e-10
+                angles.add(np.arctan2(axis[1], axis[0]) % np.pi)
+            else:
+                assert initial[2] == HALF_HEIGHT and axis[2] == 1
+            assert abs(measure(data).clearance) < 1e-10
+            mj.mj_step(model, data, nstep=500)
+            mj.mj_forward(model, data)
+            np.testing.assert_allclose(
+                data.body("socket").xpos, [*HOLE_XY, 0], atol=1e-10
+            )
+            np.testing.assert_allclose(data.body("pin").xpos, initial, atol=0.0005)
+            np.testing.assert_allclose(
+                data.body("pin").xmat.reshape(3, 3)[:, 2], axis, atol=0.001
+            )
+            assert not measure(data).seated
+    assert len(positions) == len(angles) == 20 and len(mixed_modes) == 2
+    print(
+        "20 paired upright/lying floor starts, fixed socket and seeded mixed reset OK"
+    )
 
 
 def check_camera(model):
@@ -85,15 +112,16 @@ def check_camera(model):
     with mj.Renderer(model, height=160, width=240) as renderer:
         renderer.enable_segmentation_rendering()
         for seed in range(20):
-            renderer.update_scene(reset(model, seed), camera="work")
-            ids, types = renderer.render().transpose(2, 0, 1)
-            bodies = model.geom_bodyid[ids[types == mj.mjtObj.mjOBJ_GEOM]]
-            counts.append(
-                [
-                    np.count_nonzero(bodies == model.body(name).id)
-                    for name in ("pin", "socket")
-                ]
-            )
+            for mode in ("upright", "lying"):
+                renderer.update_scene(reset(model, seed, mode=mode), camera="work")
+                ids, types = renderer.render().transpose(2, 0, 1)
+                bodies = model.geom_bodyid[ids[types == mj.mjtObj.mjOBJ_GEOM]]
+                counts.append(
+                    [
+                        np.count_nonzero(bodies == model.body(name).id)
+                        for name in ("pin", "socket")
+                    ]
+                )
     assert np.min(counts) > 0
     print("Minimum visible pixels (pin, socket):", np.min(counts, axis=0))
 
@@ -121,11 +149,29 @@ def check_placement(model):
                 for g in data.contact.geom.flatten()
             )
         print(f"{label}: geometric fit={m.seated}, task success=False")
+    reversed_pin = reset(model, None)
+    reversed_pin.joint("pin_joint").qpos[:] = [*HOLE_XY, HALF_HEIGHT, 0, 1, 0, 0]
+    mj.mj_forward(model, reversed_pin)
+    assert measure(reversed_pin).seated
     return aligned
 
 
 def check_scoring(aligned):
     dt = 0.001
+    # Both circular ends have identical geometry.
+    assert aligned.seated and aligned.tilt < 0.01
+    # Clearance is measured from the lowest point even for a horizontal pin.
+    held = replace(aligned, grasped=True, released=False)
+    score = Score()
+    score.update(replace(held, clearance=0.02999, tilt=90, tip_z=0.045), dt, dt)
+    assert not score.lifted
+    score.update(replace(held, clearance=0.030, tilt=90, tip_z=0.045), 2 * dt, dt)
+    assert score.lifted and not score.inserted
+    score.update(replace(held, error=0.0051), 3 * dt, dt)
+    assert not score.inserted
+    score.update(replace(held, error=0.005, tip_z=0.015), 4 * dt, dt)
+    assert score.inserted and score.outcome == "running"
+    assert replace(aligned, tilt=5, error=0.004, tip_z=0.002).seated
     # Dropping the pin and touching it again in the bore must not score.
     dropped = Score(lifted=True)
     dropped.update(aligned, dt, dt)

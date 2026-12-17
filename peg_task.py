@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import mujoco as mj
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from build_robot import OUT
 
@@ -74,6 +75,10 @@ def build_task():
     """A ring of convex trapezoids preserves an empty bore in MuJoCo."""
     root = base_scene()
     world = root.find("worldbody")
+    # Finite contact patches on the pads resist twisting a side-grasped pin.
+    for pad in root.findall(".//body/geom"):
+        if pad.get("class") in ("pad_box1", "pad_box2"):
+            pad.set("condim", "4")
     slope = math.tan(math.pi / SIDES)
     vertices = [
         v
@@ -108,13 +113,22 @@ def build_task():
     return mj.MjModel.from_xml_path(str(path))
 
 
-def reset(model, seed):
-    """Return a fresh episode. None selects the nominal fixture for regression only."""
+def reset(model, seed, *, mode="mixed"):
+    """Static floor placements. None selects the nominal upright regression case."""
+    if mode not in ("mixed", "upright", "lying"):
+        raise ValueError(f"Unknown pose mode: {mode}")
     data = mj.MjData(model)
     data.qpos[:6] = data.ctrl[:6] = HIGH
     if seed is not None:
-        offset = np.random.default_rng(seed).uniform(-SPREAD, SPREAD, 2)
-        data.joint("pin_joint").qpos[:2] = PIN_XY + offset
+        rng = np.random.default_rng(seed)
+        pin = data.joint("pin_joint").qpos
+        pin[:2] = PIN_XY + rng.uniform(-SPREAD, SPREAD, 2)
+        angle = rng.uniform(0, np.pi)
+        if mode == "lying" or (mode == "mixed" and rng.random() < 0.5):
+            pin[2] = PIN_RADIUS
+            pin[3:] = Rotation.from_euler("yz", [np.pi / 2, angle]).as_quat(
+                scalar_first=True
+            )
     mj.mj_forward(model, data)
     return data
 
@@ -123,6 +137,7 @@ def reset(model, seed):
 class Measurement:
     error: float
     tip_z: float
+    clearance: float
     tilt: float
     grasped: bool
     released: bool
@@ -142,6 +157,9 @@ class Measurement:
 def measure(data):
     pin = data.body("pin")
     axis = pin.xmat.reshape(3, 3)[:, 2]
+    # Identical ends: use the currently lower one, irrespective of local +Z.
+    if axis[2] < 0:
+        axis = -axis
     tip = pin.xpos - HALF_HEIGHT * axis
     pin_id = data.model.geom("pin").id
     touching = set()
@@ -154,6 +172,7 @@ def measure(data):
     return Measurement(
         error=float(np.linalg.norm(tip[:2] - HOLE_XY)),
         tip_z=float(tip[2]),
+        clearance=float(tip[2] - PIN_RADIUS * math.sqrt(max(0.0, 1 - axis[2] ** 2))),
         tilt=math.degrees(math.acos(max(-1.0, min(1.0, axis[2])))),
         grasped={"left_pad", "right_pad"} <= touching,
         released=bool(not touching and gap_mm(data) >= 60),
@@ -174,7 +193,7 @@ class Score:
             return
         if not m.grasped and not self.inserted:
             self.lifted = False
-        if m.grasped and m.tip_z >= 0.030:
+        if m.grasped and m.clearance >= 0.030:
             self.lifted = True
         if (
             self.lifted

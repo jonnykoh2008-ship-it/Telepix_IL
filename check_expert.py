@@ -38,15 +38,18 @@ def check_workspace(model):
     print("Four corners, unchanged live state and unreachable IK target OK")
 
 
-def check_replay(model, seed=4):
+def check_replay(model, mode, seed=4):
     samples = []
 
     def collect(data, stage, action):
         samples.append((data.time, data.qpos.copy(), action.copy()))
 
-    result = run_expert(model, seed, collect)
-    assert result.outcome == "success" and len(samples) == 186
-    data = reset(model, seed)
+    result = run_expert(model, seed, collect, mode=mode)
+    assert (
+        result.outcome == "success"
+        and len(samples) == {"upright": 186, "lying": 261}[mode]
+    )
+    data = reset(model, seed, mode=mode)
     score = Score()
     lo, hi = model.actuator_ctrlrange.T
     for i, (time, pose, action) in enumerate(samples):
@@ -57,7 +60,7 @@ def check_replay(model, seed=4):
     assert score.outcome == "success" and m.seated and m.released
     np.testing.assert_allclose(m.error * 1000, result.error_mm, atol=1e-9)
     print(
-        f"Seed {seed}: replayed {len(samples)} actions without IK, state trace matches"
+        f"Seed {seed} ({mode}): replayed {len(samples)} actions without IK, state trace matches"
     )
 
 
@@ -66,4 +69,5 @@ if __name__ == "__main__":
         raise SystemExit("Run without -O to enable assertions")
     model = build_task()
     check_workspace(model)
-    check_replay(model)
+    check_replay(model, "upright")
+    check_replay(model, "lying")
