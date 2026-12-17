@@ -1,26 +1,37 @@
 """Verify paired demonstration data and reserve unseen BC/ACT test positions."""
 
+import argparse
 import csv
+from pathlib import Path
 
 import h5py
 import numpy as np
 
 from dataset import CHUNK, MODES, ROOT, SHAPE
+from expand_dataset import GAP, TEST
 from peg_task import build_task, reset
 
 
-def main():
+def verify(root, full):
+    groups = []
+    if full:
+        for split, count in (("train", 100), ("val", 25)):
+            with (root / split / "attempts.csv").open() as f:
+                attempts = list(csv.DictReader(f))
+            seeds = sorted({int(r["seed"]) for r in attempts})
+            if len(seeds) != count or any(r["outcome"] != "success" for r in attempts):
+                raise ValueError(f"Incomplete paired dataset in {split}")
+            groups.append((split, seeds))
+    else:
+        groups = [("train", range(24)), ("val", range(200, 204))]
+    groups.append(("test", TEST))
     model = build_task()
     positions = set()
     rows = []
-    for split, seeds in (
-        ("train", range(24)),
-        ("val", range(200, 204)),
-        ("test", range(1000, 1050)),
-    ):
+    for split, seeds in groups:
         if split != "test":
             expected = {f"{mode}_{seed}.h5" for seed in seeds for mode in MODES}
-            with (ROOT / split / "attempts.csv").open() as f:
+            with (root / split / "attempts.csv").open() as f:
                 attempts = list(csv.DictReader(f))
             attempted = {f"{r['pose']}_{r['seed']}.h5" for r in attempts}
             if attempted != expected or len(attempts) != len(expected):
@@ -30,7 +41,7 @@ def main():
                 for r in attempts
                 if r["outcome"] == "success"
             }
-            if {p.name for p in (ROOT / split).glob("*.h5")} != expected:
+            if {p.name for p in (root / split).glob("*.h5")} != expected:
                 raise ValueError(f"Incomplete or unexpected files in {split}")
         for seed in seeds:
             xy = tuple(reset(model, seed).body("pin").xpos[:2])
@@ -43,7 +54,9 @@ def main():
                 np.testing.assert_array_equal(initial[:2], xy)
                 if split == "test" or f"{mode}_{seed}.h5" not in expected:
                     continue
-                with h5py.File(ROOT / split / f"{mode}_{seed}.h5") as f:
+                with h5py.File(root / split / f"{mode}_{seed}.h5") as f:
+                    if f.attrs["seed"] != seed or f.attrs["mode"] != mode:
+                        raise ValueError(f"Wrong episode metadata in {f.filename}")
                     np.testing.assert_array_equal(f["diagnostics/pin"][0], initial)
                     n = len(f["action"])
                     ticks = np.arange(0, n, CHUNK)
@@ -55,11 +68,21 @@ def main():
                     ):
                         raise ValueError(f"Invalid shapes in {f.filename}")
         print(split, len(seeds), "paired positions")
-    with (ROOT / "split.csv").open("w", newline="") as file:
+    if full:
+        train = np.array([r[2:] for r in rows if r[0] == "train"])
+        val = np.array([r[2:] for r in rows if r[0] == "val"])
+        nearest = np.linalg.norm(val[:, None] - train, axis=2).min(axis=1)
+        if nearest.min() < GAP:
+            raise ValueError("Validation XY too close to training XY")
+        print(f"Minimum train-validation distance {nearest.min() * 1000:.4f} mm")
+    with (root / "split.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(["split", "seed", "x_m", "y_m"])
         writer.writerows(rows)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--full", type=Path, help="Expanded train/val root")
+    args = parser.parse_args()
+    verify(args.full or ROOT, args.full is not None)
