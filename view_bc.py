@@ -1,4 +1,4 @@
-"""Inspect BC validation traces or live inference in MuJoCo Viewer."""
+"""Inspect BC or ACT validation traces or live inference in MuJoCo Viewer."""
 
 import argparse
 import csv
@@ -136,7 +136,7 @@ def main():
     args = p.parse_args()
     log = args.folder / "results.csv"
     if not log.is_file():
-        p.error(f"Missing {log}. Extract BC-264.zip in the project root.")
+        p.error(f"Missing {log}. Extract the run archive and specify --folder.")
     with log.open() as f:
         rows = [
             r

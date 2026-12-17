@@ -13,5 +13,5 @@
 | 전문가 데이터셋 | [FR-04](requirements.md#fr-04) | [dataset.md](dataset.md) |
 | 모방학습과 추론 | [FR-05](requirements.md#fr-05) | [training.md](training.md) |
 | 성공률과 실패 분석 | [FR-06](requirements.md#fr-06) | [evaluation.md](evaluation.md) |
-| BC 검증 재생과 실시간 추론 | [FR-06](requirements.md#fr-06) | [viewer.md](viewer.md) |
+| BC·ACT 검증 재생과 실시간 추론 | [FR-06](requirements.md#fr-06) | [viewer.md](viewer.md) |
 | 결과 리포트와 제출 | [NFR-02](requirements.md#nfr-02) | [report.md](report.md) |

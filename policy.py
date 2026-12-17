@@ -99,6 +99,11 @@ class Controller:
 
 def load(path: Path):
     ckpt = torch.load(path, map_location="cpu", weights_only=True)
-    net = BC(ckpt["lengths"])
+    if ckpt.get("model", "bc") == "act":
+        from act import ACT
+
+        net = ACT(ckpt["lengths"])
+    else:
+        net = BC(ckpt["lengths"])
     net.load_state_dict(ckpt["state"])
     return net.eval(), ckpt["train_seeds"]

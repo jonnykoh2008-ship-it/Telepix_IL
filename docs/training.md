@@ -1,6 +1,30 @@
-# BC와 ACT 비교 계획
+# BC와 ACT 학습
 
-기존 경량 행동 복제(BC)를 기준 모델로 유지하고 Action Chunking with Transformers(ACT)를 추가한다. ACT는 아직 구현 전이다. 두 정책에 같은 시연 분할, RGB·관절 관측, 행동 단위와 제어 주기를 적용한다. 모델 선택에는 검증 세트만 사용한다. 별도 위치 추정기나 삽입 제어기를 결합하는 실험은 보류한다.
+경량 행동 복제(BC)와 Action Chunking with Transformers(ACT)를 비교한다. 두 정책에 같은 시연 분할, RGB·관절 관측, 행동 단위와 제어 주기를 적용한다. 모델 선택에는 검증 세트만 사용한다. 별도 위치 추정기나 삽입 제어기를 결합하는 실험은 보류한다.
+
+## 경량 ACT 구현
+
+[ACT](../act.py)는 [Zhao 등(2023)](https://arxiv.org/abs/2304.13705)의 조건부 변분 오토인코더(CVAE)와 Transformer 기반 행동 묶음 예측을 이 과제에 맞게 축소했다. BC와 같은 RGB 색상 모멘트, 동작 길이 분류, 시점별 정규화와 출력층을 사용한다. 두 모델 모두 이전 묶음과 겹치지 않게 5개 명령을 순서대로 실행한다. 원 논문의 다중 카메라 ResNet 및 중첩 예측의 시간 앙상블은 사용하지 않았다.
+
+- 학습 중 Transformer 인코더는 관절 상태와 전문가의 5개 명령을 받아 8차원 잠재분포를 계산한다. 마지막 묶음의 패딩은 인코더와 행동 손실에서 제외한다.
+- 디코더는 최초·현재 RGB 특징, 관절 상태, 잠재 벡터를 참조해 5개 쿼리에서 다음 관절·그리퍼 명령을 병렬 예측한다. 은닉 차원 32, 어텐션 헤드 4개, 인코더와 디코더는 각각 한 층이다. 검증·추론 시 잠재 벡터는 0으로 고정하며 전문가 행동을 입력하지 않는다.
+- [학습](../train_act.py)은 시드 42, AdamW, 학습률 0.003에서 0.00015까지 코사인 감소, 업데이트당 자세별 16개 시연을 사용한다. 학습 손실은 표준화 행동 L1, KL 발산의 0.1배, 길이 분류 교차 엔트로피의 합이다. 1번째와 25회 간격 및 마지막 업데이트에서 KL 항을 뺀 검증 손실을 비교한다.
+- 클라우드 CPU에서 BC 대조군과 ACT는 같은 400개 학습 시연의 증강 특징과 100개 원본 검증 특징을 공유했다. 별도 실행 시에도 시드 42로 같은 전처리를 다시 수행한다. BC의 500 epoch와 ACT의 1,500회 미니배치 업데이트는 학습량이 다르다. 비교 대상은 두 정책 구성의 자율 조립 결과다.
+
+### 재현
+
+[500개 데이터 준비](dataset.md) 후 저장소 루트에서 실행한다. 기존 TCP 가중치 0.025의 실험은 데이터셋 문서의 명령을 따른다. 가중치와 평가 폴더 이름은 서로 구별한다.
+
+```bash
+export MUJOCO_GL=egl
+python train.py --data build/double/train --validation build/double/val --tcp-weight 0 --epochs 500 --out build/double/plain.pt
+python evaluate.py --checkpoint build/double/plain.pt --validation build/double/split.csv --out build/double/plain_val
+python train_act.py --root build/double --steps 1500 --batch 16 --out build/double/act.pt
+python evaluate.py --checkpoint build/double/act.pt --validation build/double/split.csv --out build/double/act_val
+python check_models.py
+```
+
+[비교 검사](../check_models.py)는 세 모델의 검증 기록 전체와 학습 시드, 좌표, 행동 유한성, 영상 길이를 확인한다. 시드 211의 두 자세에서 일괄 예측과 순차 예측 및 마지막 묶음을 대조한다. TCP 오차는 파지 직전 전문가와 정책의 목표 관절 명령에서 계산한다. 회전 오차는 상대 회전행렬의 각도다. 이 수치는 핀의 실제 회전 오차와 구분한다.
 
 ## 기존 BC 구현
 
@@ -20,7 +44,7 @@
 
 BC는 시드 42로 각 시연의 증강본 4개를 생성해 색상 특징만 저장하고 epoch마다 시연별로 하나를 무작위 선택한다. ACT 구현 시 같은 변환을 사용할 계획이다. 일정상 증강 유무 비교는 제외한다.
 
-클라우드 CPU에서 두 자세의 시드 0, 1로 구성한 4개 시연으로 검사했다. 3 epoch에서는 수평 시연의 예측이 조기에 끝났다. `python train.py --data build/aug_check --epochs 100 --out build/aug_check/bc.pt` 실행 후 `check_il.check_predictions`로 원본 4개 모두 길이 선택과 마지막 명령 묶음을 확인했다. 미학습 위치의 성공률은 아직 측정하지 않았다.
+클라우드 CPU에서 두 자세의 시드 0, 1로 구성한 4개 시연으로 검사했다. 3 epoch에서는 수평 시연의 예측이 조기에 끝났다. `python train.py --data build/aug_check --epochs 100 --out build/aug_check/bc.pt` 실행 후 `check_il.check_predictions`로 원본 4개 모두 길이 선택과 마지막 명령 묶음을 확인했다. 이 소규모 점검은 성공률 평가에서 제외했다.
 
 ## 파지 TCP 손실
 

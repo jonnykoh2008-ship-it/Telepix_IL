@@ -1,0 +1,119 @@
+"""Train compact ACT on the verified paired dataset, with no test rollouts."""
+
+import argparse
+import csv
+from copy import deepcopy
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.nn import functional as F
+
+from act import ACT
+from check_split import verify
+from dataset import CHUNK
+from double_dataset import DOUBLE
+from train import load_demos, make_batches
+
+
+def objective(net, batches, batch_size=None):
+    loss = 0
+    for r, (imgs, q, y) in enumerate(batches):
+        t, b = q.shape[:2]
+        if net.training:
+            ids = torch.randperm(b, device=q.device)[:batch_size]
+            variant = torch.randint(imgs.size(2), (len(ids),), device=q.device)
+            imgs, q, y = imgs[:, ids, variant], q[:, ids], y[:, ids]
+            b = len(ids)
+        block = slice(0, t)
+        ticks = torch.arange(t * CHUNK, device=q.device).reshape(t, 1, CHUNK)
+        valid = (ticks < net.lengths[r]).expand(-1, b, -1)
+        target = (y - net.offset[r, block, None]) / net.scale[r, block, None]
+        pred, kl = net.decode(
+            imgs, q, r, block, target if net.training else None, valid
+        )
+        logits = net.gate(net.encoder(imgs[0]))
+        labels = torch.full((b,), r, device=q.device, dtype=torch.long)
+        loss = (
+            loss
+            + (pred - target).abs()[valid].mean()
+            + 0.1 * kl
+            + F.cross_entropy(logits, labels)
+        )
+    return loss
+
+
+def fit(train, val, steps, batch_size, device, out):
+    demos, seeds = train
+    held, held_seeds = val
+    if seeds & held_seeds:
+        raise ValueError("Overlapping train and validation seeds")
+    lengths = sorted(demos)
+    net = ACT(lengths).to(device)
+    batches = make_batches(demos, lengths, device, net)
+    validation = make_batches(held, lengths, device)
+    opt = torch.optim.AdamW(net.parameters(), lr=0.003)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps, eta_min=0.00015)
+    best = float("inf")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.with_suffix(".loss.csv").open("w", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(["step", "train_loss", "validation_loss"])
+        for step in range(1, steps + 1):
+            net.train()
+            opt.zero_grad()
+            loss = objective(net, batches, batch_size)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(
+                net.parameters(), 1.0, error_if_nonfinite=True
+            )
+            opt.step()
+            schedule.step()
+            if step in (1, steps) or step % 25 == 0:
+                net.eval()
+                with torch.inference_mode():
+                    score = objective(net, validation).item()
+                if not np.isfinite(score):
+                    raise ValueError("Non-finite validation loss")
+                writer.writerow([step, loss.item(), score])
+                f.flush()
+                if score < best:
+                    best = score
+                    checkpoint = {
+                        "model": "act",
+                        "state": deepcopy(net.state_dict()),
+                        "lengths": lengths,
+                        "train_seeds": sorted(seeds),
+                        "step": step,
+                    }
+                    torch.save(checkpoint, out)
+                print(
+                    step,
+                    loss.item(),
+                    score,
+                    "best step",
+                    checkpoint["step"],
+                    flush=True,
+                )
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--root", type=Path, default=DOUBLE)
+    p.add_argument("--out", type=Path, default=DOUBLE / "act.pt")
+    p.add_argument("--steps", type=int, default=1500)
+    p.add_argument(
+        "--batch", type=int, default=16, help="Episodes per trajectory length"
+    )
+    p.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    args = p.parse_args()
+    if min(args.steps, args.batch) < 1:
+        p.error("Positive steps and batch size required")
+    torch.set_num_threads(1)
+    torch.manual_seed(42)
+    verify(args.root, True)
+    train = load_demos(
+        (args.root / "train").glob("*.h5"), np.random.default_rng(42), parallel=True
+    )
+    val = load_demos((args.root / "val").glob("*.h5"))
+    fit(train, val, args.steps, args.batch, args.device, args.out)

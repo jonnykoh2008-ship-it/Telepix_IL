@@ -1,4 +1,18 @@
-# BC 검증 결과를 MuJoCo에서 보기
+# BC와 ACT 검증 결과를 MuJoCo에서 보기
+
+500개 실험의 결과 압축본을 저장소 루트에 풀고 Ubuntu 터미널에서 실행한다. `--folder`에서 초기 배치를 읽고 `--checkpoint`에서 모델 유형을 자동으로 선택한다. 실시간 추론은 두 인자를 함께 맞춰야 한다.
+
+```bash
+cd ~/Telepix_IL
+source .venv/bin/activate
+export MUJOCO_GL=glfw
+python view_bc.py replay --folder build/double/act_val --seed 235
+python view_bc.py policy --folder build/double/act_val --checkpoint build/double/act.pt --seed 235
+```
+
+확정 BC는 위 명령의 `act_val`과 `act.pt`를 각각 `bc_val`과 `bc.pt`로 바꾼다. TCP 손실 제외 대조군은 `plain_val`과 `plain.pt`다.
+
+## 이전 BC-264 예시
 
 [실행 환경](run.md)을 준비한 뒤 Ubuntu 데스크톱 터미널에서 실행한다. BC-264.zip을 받은 경우 프로젝트 루트에 풀어 `build/full/bc.pt`와 `build/full/bc_val/results.csv`, 같은 폴더의 NPZ 파일을 준비한다. 로컬에서 [확대 BC 학습 및 검증](dataset.md)을 실행한 경우 그 결과를 그대로 사용할 수 있다.
 
@@ -17,7 +31,7 @@ python view_bc.py replay --pose upright --outcome failed --paused
 python view_bc.py policy --seed 211 --pose lying
 ```
 
-- replay는 저장 명령을 재실행한다. policy는 CSV에서 초기 배치를 가져와 현재 RGB와 관절 상태로 BC를 다시 실행한다. 렌더링 환경에 따라 기존 결과와 달라질 수 있다.
+- replay는 저장 명령을 재실행한다. policy는 CSV에서 초기 배치를 가져와 현재 RGB와 관절 상태로 지정한 모델을 다시 실행한다. 렌더링 환경에 따라 기존 결과와 달라질 수 있다.
 - `--outcome success` 또는 `--outcome failed`는 저장된 결과 기준이다. `--folder`로 results.csv 디렉터리, `--checkpoint`로 BC 가중치를 바꿀 수 있다.
 - Space는 일시정지·재개, R은 처음부터 재실행, N은 다음 배치, -와 =는 감속·가속(0.125~4배)이다. 배속은 목표값이며 처리 속도에 따라 느려질 수 있다.
 - 왼쪽 드래그로 회전, 오른쪽 드래그로 이동, 휠로 확대·축소한다. 창을 닫으면 종료한다.
