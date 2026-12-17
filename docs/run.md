@@ -1,0 +1,46 @@
+# 환경 구성과 실행
+
+[문서 인덱스](README.md) · [NFR-01](requirements.md#nfr-01)
+
+Ubuntu 24.04에서 Python 3.12와 EGL을 사용하는 절차다. 저장소 루트에서 실행한다. 기존 가상환경이 있으면 생성 단계를 건너뛴다.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-sim.txt
+python -m pip check
+MUJOCO_GL=egl python check_env.py
+```
+
+[패키지 목록](../requirements-sim.txt)과 [점검 코드](../check_env.py)가 현재 실행 기준이다. EGL 설정은 해당 명령에만 적용된다.
+
+- `Physics OK`는 원기둥이 바닥에 안착했음을 뜻한다.
+- `RGB + HDF5 OK`는 렌더링한 이미지를 저장한 후 같은 값으로 읽었음을 뜻한다.
+- 이 테스트에는 ROS 2와 PyTorch가 필요 없다. NVIDIA GPU 사용 여부나 로봇 파지는 검증하지 않는다.
+
+로컬에서 CUDA 연산을 별도로 확인한 조합은 RTX 3060 12GB와 PyTorch 2.7.1+cu128이다. 학습 실행 명령은 학습 코드 검증 후 추가한다.
+
+## 로봇 모델 생성과 파지 검사
+
+활성화한 가상환경에서 실행한다. 최초 생성에는 GitHub 원본 파일을 내려받을 인터넷 연결이 필요하다.
+
+```bash
+python build_robot.py
+python check_robot.py
+```
+
+[생성 코드](../build_robot.py)는 원본과 변환 결과를 Git에서 제외된 `build/robot/`에 저장한다. `arm.xml`은 팔 단독 모델, `robot.xml`은 그리퍼 결합 모델이다. 한 번 생성하면 다운로드한 파일을 재사용한다.
+
+[파지 검사](../check_robot.py)는 시험핀과 바닥을 추가한 `check.xml`을 생성하고 그래픽 창 없이 동작을 검사한다. 마지막에 `Two-pad grasp, lift, hold and release OK`가 출력되면 통과다. [검증 범위](robot.md)를 참고한다.
+
+### 선택 사항
+
+```bash
+# EGL과 FFmpeg(libx264)로 전체 동작과 손가락 확대 영상을 함께 저장
+MUJOCO_GL=egl python check_robot.py --video
+
+# 그래픽 데스크톱에서 결합 모델을 직접 확인
+python -m mujoco.viewer --mjcf=build/robot/robot.xml
+```
+
+영상 경로는 `build/robot/grasp.mp4`다. Viewer에서는 모델만 열리며 파지 검사가 자동 재생되지는 않는다.
