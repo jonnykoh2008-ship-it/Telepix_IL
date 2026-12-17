@@ -50,7 +50,8 @@ def record(model, run, path, closeup):
             pixels[28:692, 840:1260] = renderer.render()[28:692, 430:850]
             proc.stdin.write(pixels.tobytes())
 
-        run(model, frame)
+        result = run(model, frame)
     if proc.returncode:
         raise RuntimeError("ffmpeg failed")
     print(path)
+    return result

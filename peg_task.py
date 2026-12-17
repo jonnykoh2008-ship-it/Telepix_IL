@@ -20,6 +20,7 @@ HOLE_XY = np.array([0.60, 0.10])
 RADIUS = 0.020
 HEIGHT = 0.020
 SIDES = 48
+CONTROL_HZ = 25
 TIME_LIMIT = 12.0
 DWELL = 0.30
 
@@ -198,4 +199,19 @@ def step(model, data, score):
     mj.mj_forward(model, data)
     m = measure(data)
     score.update(m, data.time, model.opt.timestep)
+    return m
+
+
+def apply_action(model, data, score, action):
+    """Linear interpolation of one absolute 7D command over one control period."""
+    ticks = round(1 / (model.opt.timestep * CONTROL_HZ))
+    if not np.isclose(ticks * model.opt.timestep * CONTROL_HZ, 1):
+        raise ValueError("Control period must be a multiple of the physics timestep")
+    start = data.ctrl.copy()
+    delta = action - start
+    for i in range(1, ticks + 1):
+        data.ctrl[:] = start + delta * (i / ticks)
+        m = step(model, data, score)
+        if score.outcome == "timeout":
+            break
     return m
