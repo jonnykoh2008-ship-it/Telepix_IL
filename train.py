@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 
@@ -51,11 +52,24 @@ def read(path, rng=None):
         return int(f.attrs["seed"]), images, q, actions
 
 
-def load_demos(paths, rng=None):
+def episodes(paths, rng, parallel):
+    if not parallel:
+        for path in paths:
+            yield read(path, rng)
+        return
+    # Keep draws deterministic regardless of worker scheduling.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        yield from pool.map(read, paths, rng.spawn(len(paths)))
+
+
+def load_demos(paths, rng=None, parallel=False):
     demos = {}
     seeds = set()
-    for path in sorted(paths):
-        seed, image, q, a = read(path, rng)
+    for index, (seed, image, q, a) in enumerate(
+        episodes(sorted(paths), rng, parallel), 1
+    ):
+        if index % 50 == 0:
+            print("Reading episode", index, flush=True)
         seeds.add(seed)
         demos.setdefault(len(a), []).append((image, q, a))
     if not demos or min(map(len, demos.values())) < 2:
@@ -90,7 +104,7 @@ def make_batches(demos, lengths, device, net=None):
     return batches
 
 
-def objective(net, batches, lengths, device):
+def objective(net, batches, lengths, device, fk=None, tcp_weight=0.0):
     loss = 0
     for r, (imgs, q, y) in enumerate(batches):
         if net.training:
@@ -99,6 +113,10 @@ def objective(net, batches, lengths, device):
             imgs = imgs[:, torch.arange(count, device=device), choice]
         sl = slice(0, len(imgs))
         pred = net(imgs, q, r, sl)
+        if fk is not None:
+            tcp = fk.grasp_mm(pred, lengths[r])
+            target = fk.grasp_mm(y, lengths[r])
+            loss = loss + tcp_weight * F.smooth_l1_loss(tcp, target, beta=0.5)
         errors = (pred - y) / net.scale[r, sl, None]
         valid = errors.transpose(1, 2).flatten(0, 1)[: lengths[r]]
         logits = net.gate(net.encoder(imgs[0]))
@@ -107,8 +125,17 @@ def objective(net, batches, lengths, device):
     return loss
 
 
-def fit(paths, epochs, device, validation=None):
-    demos, seeds = load_demos(paths, np.random.default_rng(42))
+def fit(paths, epochs, device, validation=None, tcp_weight=0.0):
+    paths = sorted(paths)
+    fk = None
+    if tcp_weight:
+        from peg_task import build_task
+        from tcp import PinchFK
+
+        fk = PinchFK(build_task()).to(device=device, dtype=torch.float32)
+    demos, seeds = load_demos(
+        paths, np.random.default_rng(42), parallel=len(paths) >= 400
+    )
     lengths = sorted(demos)
     net = BC(lengths).to(device)
     batches = make_batches(demos, lengths, device, net)
@@ -123,7 +150,7 @@ def fit(paths, epochs, device, validation=None):
     for epoch in range(1, epochs + 1):
         net.train()
         opt.zero_grad()
-        loss = objective(net, batches, lengths, device)
+        loss = objective(net, batches, lengths, device, fk, tcp_weight)
         loss.backward()
         opt.step()
         if not torch.isfinite(loss):
@@ -131,7 +158,7 @@ def fit(paths, epochs, device, validation=None):
         if validation is not None:
             net.eval()
             with torch.no_grad():
-                score = objective(net, held, lengths, device).item()
+                score = objective(net, held, lengths, device, fk, tcp_weight).item()
             if not np.isfinite(score):
                 raise RuntimeError("Non-finite validation loss")
             history.append((epoch, loss.item(), score))
@@ -147,6 +174,7 @@ def fit(paths, epochs, device, validation=None):
     return {
         "state": state if history else net.state_dict(),
         "epoch": best_epoch if history else epochs,
+        "tcp_weight": tcp_weight,
         "history": history,
         "lengths": lengths,
         "train_seeds": sorted(seeds),
@@ -162,7 +190,15 @@ if __name__ == "__main__":
     p.add_argument("--out", type=Path, default=ROOT / "bc.pt")
     p.add_argument("--epochs", type=int, default=500)
     p.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
+    p.add_argument(
+        "--tcp-weight",
+        type=float,
+        default=0.0,
+        help="Grasp TCP Smooth L1 weight per mm",
+    )
     a = p.parse_args()
+    if a.tcp_weight < 0 or not np.isfinite(a.tcp_weight):
+        p.error("Invalid TCP weight")
     if a.epochs < 1:
         p.error("epochs must be positive")
     torch.set_num_threads(1)
@@ -176,7 +212,7 @@ if __name__ == "__main__":
             p.error("Use sibling train and val directories")
         verify(root, True)
         validation = a.validation.glob("*.h5")
-    model = fit(a.data.glob("*.h5"), a.epochs, a.device, validation)
+    model = fit(a.data.glob("*.h5"), a.epochs, a.device, validation, a.tcp_weight)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     history = model.pop("history")
     if history:

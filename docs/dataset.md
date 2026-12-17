@@ -4,7 +4,36 @@
 
 [수집기](../dataset.py)는 [IK 전문가](expert.md)의 명령 직전에 관측을 복사한다. 31 mm 홀에서 시드 0~23의 같은 XY에 기립과 수평을 각각 배치했다. 클라우드에서 48회 시도해 48개 성공 시연을 얻었다. [전체 시도](results/train_attempts.csv)는 실패도 기록하고 HDF5는 성공한 에피소드만 저장한다. 기본 수집 경로는 `build/il/train`이다. 데이터가 섞이지 않게 빈 디렉터리에만 쓴다.
 
-## BC·ACT 비교용 확대 분할
+## 500개 시연과 TCP 손실 실험
+
+[새 분할표](results/double_split.csv)는 기존 학습 100곳, 검증 25곳, 시험 50곳을 각각 유지한다. 각 위치에서 기립과 수평을 한 번씩 사용한다.
+
+| 용도 | 위치 | 에피소드 또는 시도 |
+|---|---:|---:|
+| 학습 | 200 | 성공 시연 400개 |
+| 검증 | 50 | 성공 시연 100개와 자율 평가 100회 |
+| 최종 시험 | 100 | 정책당 200회 예약 |
+
+[수집기](../double_dataset.py)는 기존 학습 위치에서 5 mm 이상 떨어진 검증 후보를 시드 10000부터 고른다. 기존 검증·시험 위치와 다른 검증 후보에서 3 mm 이상 떨어지도록 한다. 그다음 시드 150000부터 모든 검증 위치와 5 mm 이상 떨어진 학습 위치를 보충한다. 추가 시험은 300000부터 검증과 3 mm 이상 떨어진 위치를 고른다. 시험과 학습은 좌표 중복을 금지한다. 학습·검증 간 최소 거리는 5.003 mm였다.
+
+기존 250개를 재사용하고 256회를 추가 실행했다. 수평 해제 실패 3곳은 두 자세 모두 제외하고 보충했다. [학습 기록](results/double_train_attempts.csv)과 [검증 기록](results/double_val_attempts.csv)은 재사용한 시연과 신규 시도를 포함한다. 이전 수집에서 탈락한 시연은 이전 기록에만 있다.
+
+### 재현 명령
+
+로봇 모델을 빌드한 프로젝트 루트에서 실행한다. 500개 압축본을 풀었다면 분할 검사부터 시작한다. 직접 수집하려면 기존 250개를 `build/full`에 준비하고 새 경로 `build/double`이 없는 상태에서 첫 명령을 실행한다.
+
+```bash
+MUJOCO_GL=egl python double_dataset.py
+python check_split.py --full build/double
+python check_tcp.py
+python train.py --data build/double/train --validation build/double/val --tcp-weight 0.025 --epochs 500 --device cpu --out build/double/bc.pt
+MUJOCO_GL=egl python evaluate.py --checkpoint build/double/bc.pt --validation build/double/split.csv --out build/double/bc_val
+MUJOCO_GL=glfw python view_bc.py replay --folder build/double/bc_val --seed 235
+```
+
+실시간 추론은 마지막 명령의 `replay`를 `policy`로 바꾸고 `--checkpoint build/double/bc.pt`를 추가한다. 최종 시험에는 별도 출력 폴더와 `--test build/double/split.csv`를 사용한다.
+
+## 이전 250개 분할
 
 한 위치에서 기립 1회와 수평 1회를 각각 실행한다. 성공 에피소드 한 개가 HDF5 파일 한 개다. [위치표](results/full_split.csv)에는 위치별 시드와 시작 X, Y(m)를 기록했다. 한 위치의 두 자세와 모든 프레임은 같은 분할에 속한다.
 

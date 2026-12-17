@@ -15,7 +15,11 @@ from peg_task import build_task, reset
 def verify(root, full):
     groups = []
     if full:
-        for split, count in (("train", 100), ("val", 25)):
+        with (root / "train" / "attempts.csv").open() as f:
+            size = sum(1 for _ in csv.DictReader(f))
+        if size not in (200, 400):
+            raise ValueError("Expected 200 or 400 paired training episodes")
+        for split, count in (("train", size // 2), ("val", size // 8)):
             with (root / split / "attempts.csv").open() as f:
                 attempts = list(csv.DictReader(f))
             seeds = sorted({int(r["seed"]) for r in attempts})
@@ -24,8 +28,13 @@ def verify(root, full):
             groups.append((split, seeds))
     else:
         groups = [("train", range(24)), ("val", range(200, 204))]
-    groups.append(("test", TEST))
     model = build_task()
+    test = TEST
+    if full and size == 400:
+        from double_dataset import test_positions
+
+        test = test_positions(model, groups[1][1])
+    groups.append(("test", test))
     positions = set()
     rows = []
     for split, seeds in groups:

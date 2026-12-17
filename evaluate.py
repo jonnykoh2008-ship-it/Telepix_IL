@@ -92,7 +92,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--checkpoint", type=Path, default=ROOT / "bc.pt")
     p.add_argument("--out", type=Path, default=None)
-    p.add_argument(
+    split = p.add_mutually_exclusive_group()
+    split.add_argument(
+        "--test", type=Path, help="Use reserved test positions from split.csv"
+    )
+    split.add_argument(
         "--validation",
         type=Path,
         help="Use validation positions from verified split.csv",
@@ -105,8 +109,10 @@ def main():
         help="Limit arm target changes to 0.10 rad per command",
     )
     args = p.parse_args()
-    if args.validation and args.out is None:
-        p.error("Use a dedicated --out for validation")
+    manifest = args.validation or args.test
+    group = "val" if args.validation else "test"
+    if manifest and args.out is None:
+        p.error("Use a dedicated --out for split evaluation")
     if args.out is None:
         args.out = ROOT / ("limited" if args.limit_step else "eval")
     if args.start < 0 or args.pairs < 1:
@@ -114,32 +120,36 @@ def main():
     torch.set_num_threads(1)
     net, seen = load(args.checkpoint)
     seeds = range(args.start, args.start + args.pairs)
-    if args.validation:
-        with args.validation.open() as f:
+    if manifest:
+        with manifest.open() as f:
             rows = list(csv.DictReader(f))
-        seeds = [int(row["seed"]) for row in rows if row["split"] == "val"]
+        seeds = [int(row["seed"]) for row in rows if row["split"] == group]
         if {int(r["seed"]) for r in rows if r["split"] == "train"} != set(seen):
             p.error("Checkpoint training seeds differ from split")
         if set(seeds).intersection(
-            int(r["seed"]) for r in rows if r["split"] == "test"
+            int(r["seed"]) for r in rows if r["split"] not in (group, "train")
         ):
-            p.error("Validation includes reserved test seeds")
+            p.error("Validation and test overlap")
         if not seeds or len(set(seeds)) != len(seeds):
-            p.error("Invalid validation split")
+            p.error("Invalid evaluation split")
     if set(seeds).intersection(seen):
         p.error("Test seeds overlap training seeds")
     model = build_task()
     train_xy = {tuple(reset(model, s).body("pin").xpos[:2]) for s in seen}
     if any(tuple(reset(model, s).body("pin").xpos[:2]) in train_xy for s in seeds):
         p.error("Test positions overlap training positions")
-    if args.validation:
+    if manifest:
         for row in rows:
-            if row["split"] == "val":
+            if row["split"] == group:
                 xy = reset(model, int(row["seed"])).body("pin").xpos[:2]
                 np.testing.assert_array_equal(
                     xy, [float(row["x_m"]), float(row["y_m"])]
                 )
-                if np.linalg.norm(np.asarray(list(train_xy)) - xy, axis=1).min() < GAP:
+                if (
+                    args.validation
+                    and np.linalg.norm(np.asarray(list(train_xy)) - xy, axis=1).min()
+                    < GAP
+                ):
                     p.error("Validation position too close to training data")
     args.out.mkdir(parents=True, exist_ok=True)
     counts = {mode: 0 for mode in MODES}
