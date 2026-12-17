@@ -8,12 +8,13 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from augmentation import augment_rgb
 from dataset import CHUNK, ROOT
 from peg_task import CONTROL_HZ, RADIUS
 from policy import BC, pool
 
 
-def read(path):
+def read(path, rng=None):
     with h5py.File(path, "r") as f:
         if (f.attrs["chunk"], f.attrs["hz"], f.attrs["radius"], f.attrs["camera"]) != (
             CHUNK,
@@ -26,7 +27,18 @@ def read(path):
         ticks = np.arange(0, len(actions), CHUNK)
         np.testing.assert_array_equal(f["rgb_tick"][:], ticks)
         np.testing.assert_allclose(f["time"][:], np.arange(len(actions)) / CONTROL_HZ)
-        images = np.stack([pool(frame) for frame in f["rgb"]])
+        rgb = f["rgb"][:]
+        if rng is None:
+            images = np.stack([pool(frame) for frame in rgb])
+        else:
+            # Cache compact pooled features, never the full augmented dataset.
+            images = np.stack(
+                [
+                    np.stack([pool(frame) for frame in augment_rgb(rgb, rng)])
+                    for _ in range(4)
+                ],
+                axis=1,
+            )
         q = f["qpos"][:][ticks]
         if (
             len(images) != len(ticks)
@@ -38,10 +50,11 @@ def read(path):
 
 
 def fit(paths, epochs, device):
+    rng = np.random.default_rng(42)
     demos = {}
     seeds = set()
     for path in sorted(paths):
-        seed, image, q, a = read(path)
+        seed, image, q, a = read(path, rng)
         seeds.add(seed)
         demos.setdefault(len(a), []).append((image, q, a))
     if not demos or min(map(len, demos.values())) < 2:
@@ -72,7 +85,10 @@ def fit(paths, epochs, device):
     for epoch in range(epochs):
         opt.zero_grad()
         loss = 0
-        for r, (imgs, q, y) in enumerate(batches):
+        for r, (bank, q, y) in enumerate(batches):
+            _, count, variants = bank.shape[:3]
+            choice = torch.randint(variants, (count,), device=device)
+            imgs = bank[:, torch.arange(count, device=device), choice]
             sl = slice(0, len(imgs))
             pred = net(imgs, q, r, sl)
             errors = (pred - y) / net.scale[r, sl, None]
