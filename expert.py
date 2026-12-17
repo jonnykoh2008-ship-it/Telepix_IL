@@ -10,7 +10,17 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 from build_robot import OUT
-from peg_task import HIGH, Score, apply_action, build_task, measure, reset
+from peg_task import (
+    HEIGHT,
+    HIGH,
+    HOLE_XY,
+    Score,
+    apply_action,
+    build_task,
+    measure,
+    pin_geometry,
+    reset,
+)
 from record import record
 
 DOWN = np.diag([1.0, -1.0, -1.0]).ravel()
@@ -60,20 +70,15 @@ def plan(model, data):
     above_pick = (x, y, 0.140)
     pick = (x, y, 0.046)
     above_hole = (hx, hy, 0.140)
-    insert = (hx, hy, 0.049)
     q_above = solve(model, scratch, above_pick, HIGH)
     q_pick = solve(model, scratch, pick, q_above)
     q_hole = solve(model, scratch, above_hole, q_above)
-    q_insert = solve(model, scratch, insert, q_hole)
     return [
         Stage("align", above_pick, q_above, 0, 15),
         Stage("approach", pick, q_pick, 0, 25),
         Stage("grasp", pick, q_pick, 200, 19),
         Stage("lift", above_pick, q_above, 200, 25),
         Stage("transfer", above_hole, q_hole, 200, 33),
-        Stage("insert", insert, q_insert, 200, 25),
-        Stage("release", insert, q_insert, 0, 19),
-        Stage("retreat", above_hole, q_hole, 0, 25),
     ]
 
 
@@ -90,12 +95,10 @@ def plan_lying(model, scratch, center, axis, hx, hy):
     pick = (*xy, 0.021)
     turn = (hx + 0.005, hy, 0.19)
     approach = (hx + 0.005, hy, 0.082)
-    place = (hx + 0.005, hy, 0.054)
     q_above = solve(model, scratch, above, HIGH, down.ravel())
     q_pick = solve(model, scratch, pick, q_above, down.ravel())
     q_turn = solve(model, scratch, turn, HIGH, side.ravel())
     q_approach = solve(model, scratch, approach, q_turn, side.ravel())
-    q_place = solve(model, scratch, place, q_approach, side.ravel())
     return [
         Stage("align", above, q_above, 0, 28),
         Stage("approach", pick, q_pick, 0, 30),
@@ -103,10 +106,39 @@ def plan_lying(model, scratch, center, axis, hx, hy):
         Stage("lift", above, q_above, 200, 30),
         Stage("turn", turn, q_turn, 200, 54),
         Stage("transfer", approach, q_approach, 200, 28),
-        Stage("insert", place, q_place, 200, 23),
-        Stage("release", place, q_place, 0, 19),
-        Stage("retreat", turn, q_turn, 0, 30),
     ]
+
+
+def insertion(model, data, transfer, lying):
+    """Recompute tip alignment from live state between motions (expert only)."""
+    scratch = mj.MjData(model)
+    scratch.qpos[:6] = transfer.joints
+    mj.mj_fwdPosition(model, scratch)
+    ori = scratch.body("link_6").xmat.reshape(3, 3).copy()
+    xyz = np.array(transfer.xyz)
+
+    def move(name, ticks, grip=200):
+        q = solve(model, scratch, xyz, data.ctrl[:6], ori.ravel())
+        return Stage(name, tuple(xyz), q, grip, ticks)
+
+    # Settle above the rim before correcting tilt about the lower end.
+    xyz[2] -= measure(data).tip_z - HEIGHT - 0.004
+    yield move("hover", 10 if lying else 16)
+    axis, tip = pin_geometry(data)
+    corr, _ = Rotation.align_vectors([0.0, 0.0, 1.0], axis)
+    xyz = np.r_[HOLE_XY, HEIGHT + 0.004] + corr.apply(xyz - tip)
+    ori = corr.as_matrix() @ ori
+    yield move("level", 7)
+    _, tip = pin_geometry(data)
+    xyz[:2] += HOLE_XY - tip[:2]
+    yield move("center", 5)
+    xyz[2] -= 0.007
+    yield move("enter", 13)
+    xyz[2] -= measure(data).tip_z - (0.004 if lying else 0.003)
+    yield move("insert", 16)
+    yield move("release", 19, 0)
+    xyz[2] = 0.19 if lying else 0.14
+    yield move("retreat", 30 if lying else 25, 0)
 
 
 def actions(start, stage):
@@ -148,13 +180,9 @@ def run_expert(model, seed, observe=None, *, mode="mixed"):
     failure = ""
     m = measure(data)
     pinch_error = float("nan")
-    try:
-        stages = plan(model, data)
-    except IKError as exc:
-        stages = []
-        failure = str(exc)
 
-    for stage in stages:
+    def execute(stage):
+        nonlocal pre_z, pre_tilt, pinch_error, m
         if stage.name == "grasp":
             pre_z = data.body("pin").xpos[2] * 1000
             pre_tilt = m.tilt
@@ -163,13 +191,15 @@ def run_expert(model, seed, observe=None, *, mode="mixed"):
                 observe(data, stage.name, action)
             m = apply_action(model, data, score, action)
             if score.outcome == "timeout" or any(w.number for w in data.warning):
-                failure = stage.name + (
+                return stage.name + (
                     ":timeout" if score.outcome == "timeout" else ":physics"
                 )
-                break
+            if (
+                stage.name in ("hover", "level", "center", "enter", "insert")
+                and not m.grasped
+            ):
+                return stage.name + ":lost_grip"
         pinch_error = np.linalg.norm(data.site("pinch").xpos - stage.xyz) * 1000
-        if failure:
-            break
         passed = {
             "align": pinch_error < 1,
             "approach": pinch_error < 1,
@@ -177,18 +207,29 @@ def run_expert(model, seed, observe=None, *, mode="mixed"):
             "lift": score.lifted and m.grasped,
             "turn": score.lifted and m.grasped,
             "transfer": score.lifted and m.grasped and m.error <= 0.005,
+            "hover": m.clearance > HEIGHT,
+            "level": m.clearance > HEIGHT,
+            "center": m.clearance > HEIGHT and m.error < 0.0005 and m.tilt < 1,
+            "enter": m.depth >= 0.001,
             "insert": score.inserted and m.grasped,
             "release": m.released and m.seated,
             "retreat": score.outcome == "success" and m.released and m.seated,
         }
-        if not passed[stage.name]:
-            failure = stage.name
-            break
-    if failure and stages:
-        print(
-            f"{failure}: pinch target={stage.xyz} actual={data.site('pinch').xpos} "
-            f"bilateral_contact={m.grasped}"
-        )
+        return "" if passed[stage.name] else stage.name
+
+    try:
+        stages = plan(model, data)
+        for stage in stages:
+            failure = execute(stage)
+            if failure:
+                break
+        if not failure:
+            for stage in insertion(model, data, stages[-1], lying):
+                failure = execute(stage)
+                if failure:
+                    break
+    except IKError as exc:
+        failure = str(exc)
     return Result(
         seed,
         x,

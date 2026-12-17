@@ -40,15 +40,26 @@ def check_workspace(model):
 
 def check_replay(model, mode, seed=4):
     samples = []
+    stages = []
 
     def collect(data, stage, action):
+        stages.append(stage)
         samples.append((data.time, data.qpos.copy(), action.copy()))
 
     result = run_expert(model, seed, collect, mode=mode)
     assert (
         result.outcome == "success"
-        and len(samples) == {"upright": 186, "lying": 261}[mode]
+        and len(samples) == {"upright": 218, "lying": 289}[mode]
     )
+    assert list(dict.fromkeys(stages))[-7:] == [
+        "hover",
+        "level",
+        "center",
+        "enter",
+        "insert",
+        "release",
+        "retreat",
+    ]
     data = reset(model, seed, mode=mode)
     score = Score()
     lo, hi = model.actuator_ctrlrange.T

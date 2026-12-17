@@ -1,7 +1,9 @@
 # Telepix_IL · 원형 Peg-in-Hole
 
-MuJoCo에서 Doosan A0912와 Robotiq 2F-85로 원형 핀을 집어 구멍에 삽입하는 모방학습 프로젝트다.
+MuJoCo에서 Doosan A0912와 Robotiq 2F-85로 바닥의 원형 핀을 집어 고정 홀에 삽입한다. 지름 30 mm인 핀은 서 있거나 임의 방향으로 누워 있다. 홀 내경은 31 mm다.
 
-[실행 안내](docs/run.md)에 따라 모델을 생성하고 [시험핀 파지](docs/robot.md)와 [기준 배치 삽입](docs/task.md)을 검증할 수 있다. 무작위 배치에서는 [IK 전문가](docs/expert.md)가 서 있거나 바닥에 누운 핀의 초기 위치와 방향을 읽고 고정 홀에 삽입한다. [성공 기준](docs/requirements.md#fr-02)은 두 자세에 공통으로 적용한다. 데이터셋 저장과 모방학습은 구현 전이다.
+[모듈형 전문가](docs/expert.md)가 핀을 이송하고 기울기와 중심 오차를 순서대로 보정한다. 성공 시연 48개로 [행동 복제 정책](docs/training.md)을 학습했다. 정책은 초기·현재 RGB와 관절각으로 다음 5개 명령을 예측한다.
 
-[기능별 문서](docs/README.md) · [요구사항과 완료 기준](docs/requirements.md) · [변경 이력](docs/changelog.md)
+학습에 쓰지 않은 위치 6곳에서 두 자세를 각각 시험했다. 전문가는 12/12, 학습 정책은 7/12에 성공했다. [시도별 결과와 실패 분석](docs/evaluation.md)에서 같은 배치에 관절 명령 변화량을 제한한 실험도 비교할 수 있다.
+
+[설치 및 실행](docs/run.md) · [기능별 문서](docs/README.md) · [성공 기준](docs/requirements.md#fr-02) · [변경 이력](docs/changelog.md)

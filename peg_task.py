@@ -18,12 +18,13 @@ SPREAD = 0.030
 PIN_RADIUS = 0.015
 HALF_HEIGHT = 0.035
 HOLE_XY = np.array([0.60, 0.10])
-RADIUS = 0.020
+RADIUS = 0.0155
+RADIAL_GAP = RADIUS - PIN_RADIUS
 HEIGHT = 0.020
 SIDES = 48
 CONTROL_HZ = 25
 TIME_LIMIT = 12.0
-DWELL = 0.30
+DWELL = 0.50
 
 
 def vector(values):
@@ -107,6 +108,15 @@ def build_task():
         xyaxes="0 1 0 -.6 0 .8",
         fovy="38",
     )
+    ET.SubElement(
+        world,
+        "camera",
+        name="policy",
+        pos="1.24 0 .48",
+        xyaxes="0 1 0 -.6 0 .8",
+        orthographic="true",
+        fovy=".24",
+    )
     path = OUT / "task.xml"
     ET.indent(root)
     ET.ElementTree(root).write(path, encoding="utf-8")
@@ -151,16 +161,20 @@ class Measurement:
 
     @property
     def seated(self):
-        return self.error <= 0.004 and self.depth >= 0.018 and self.tilt <= 5
+        return self.error <= RADIAL_GAP and self.tip_z < 0.0008 and self.tilt <= 1
 
 
-def measure(data):
+def pin_geometry(data):
     pin = data.body("pin")
     axis = pin.xmat.reshape(3, 3)[:, 2]
     # Identical ends: use the currently lower one, irrespective of local +Z.
     if axis[2] < 0:
         axis = -axis
-    tip = pin.xpos - HALF_HEIGHT * axis
+    return axis, pin.xpos - HALF_HEIGHT * axis
+
+
+def measure(data):
+    axis, tip = pin_geometry(data)
     pin_id = data.model.geom("pin").id
     touching = set()
     for c in data.contact:
@@ -195,12 +209,7 @@ class Score:
             self.lifted = False
         if m.grasped and m.clearance >= 0.030:
             self.lifted = True
-        if (
-            self.lifted
-            and m.grasped
-            and m.depth >= 0.005
-            and m.error <= RADIUS - PIN_RADIUS
-        ):
+        if self.lifted and m.grasped and m.depth >= 0.005 and m.error <= RADIAL_GAP:
             self.inserted = True
         if self.inserted and m.seated and m.released:
             self.stable_steps += 1

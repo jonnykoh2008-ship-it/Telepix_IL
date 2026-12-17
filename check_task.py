@@ -1,4 +1,4 @@
-"""FR-02 regression tests. The fixed trajectory is only valid at the nominal start."""
+"""FR-02 regression tests. Checks geometry, scoring, and a nominal insertion."""
 
 import argparse
 from dataclasses import replace
@@ -8,12 +8,13 @@ import numpy as np
 
 from build_robot import OUT
 from peg_task import (
+    DWELL,
     HALF_HEIGHT,
     HEIGHT,
-    HIGH,
     HOLE_XY,
     PIN_RADIUS,
     PIN_XY,
+    RADIAL_GAP,
     SPREAD,
     TIME_LIMIT,
     Score,
@@ -24,46 +25,17 @@ from peg_task import (
 )
 from record import record
 
-# Fixed test configurations in radians. Keep fingertips above the socket rim.
-PICK = [-0.2291898, 0.4597076, 1.9134094, 0.0005866, 0.7682721, 2.911777]
-ABOVE = [0.1010759, 0.3440839, 1.8526213, 0.0005031, 0.9446839, 3.2421698]
-PLACE = [0.1011065, 0.4556292, 1.9119515, 0.0005833, 0.7738085, 3.2420779]
-
 
 def nominal(model, render=None):
-    data = reset(model, None)
-    score = Score()
-    stages = [
-        ("approach", PICK, 0, 1000),
-        ("grasp", PICK, 200, 750),
-        ("lift", HIGH, 200, 1000),
-        ("transfer", ABOVE, 200, 1300),
-        ("insert", PLACE, 200, 1000),
-        ("release", PLACE, 0, 750),
-        ("retreat", ABOVE, 0, 1000),
-    ]
-    frame = 0
-    for stage, q, grip, ms in stages:
-        start = data.ctrl.copy()
-        target = np.r_[q, grip]
-        for i in range(ms):
-            u = min(1.0, (i + 1) / (0.80 * ms))
-            data.ctrl[:] = start + (target - start) * u * u * (3 - 2 * u)
-            m = step(model, data, score)
-            if render and frame % 40 == 0:
-                render(data)
-            frame += 1
-        print(
-            stage,
-            f"error={m.error * 1000:.2f} mm depth={m.depth * 1000:.2f} mm tilt={m.tilt:.2f} deg",
-            score,
-        )
-        if stage == "lift":
-            assert score.lifted and m.grasped
-        if stage == "insert":
-            assert score.inserted and m.grasped and score.outcome == "running"
-    assert score.outcome == "success" and m.seated and m.released
-    assert not any(w.number for w in data.warning)
+    from expert import run_expert
+
+    def observe(data, stage, action):
+        if render:
+            render(data)
+
+    result = run_expert(model, None, observe, mode="upright")
+    assert result.outcome == "success", result
+    print("Nominal insertion OK", result)
 
 
 def check_starts(model):
@@ -167,30 +139,32 @@ def check_scoring(aligned):
     assert not score.lifted
     score.update(replace(held, clearance=0.030, tilt=90, tip_z=0.045), 2 * dt, dt)
     assert score.lifted and not score.inserted
-    score.update(replace(held, error=0.0051), 3 * dt, dt)
+    score.update(replace(held, error=RADIAL_GAP + 1e-6), 3 * dt, dt)
     assert not score.inserted
-    score.update(replace(held, error=0.005, tip_z=0.015), 4 * dt, dt)
+    score.update(replace(held, error=RADIAL_GAP, tip_z=0.015), 4 * dt, dt)
     assert score.inserted and score.outcome == "running"
-    assert replace(aligned, tilt=5, error=0.004, tip_z=0.002).seated
+    assert replace(aligned, tilt=1, error=RADIAL_GAP, tip_z=0.00079).seated
+    assert not replace(aligned, tip_z=0.0008).seated
     # Dropping the pin and touching it again in the bore must not score.
     dropped = Score(lifted=True)
     dropped.update(aligned, dt, dt)
     dropped.update(replace(aligned, grasped=True, released=False), 2 * dt, dt)
     assert not dropped.inserted
     # Isolate the final release condition and verify the continuous dwell window.
+    ticks = round(DWELL / dt)
     for failure in (
         replace(aligned, released=False),
-        replace(aligned, tilt=6),
-        replace(aligned, tip_z=0.004),
-        replace(aligned, error=0.0045),
+        replace(aligned, tilt=1.01),
+        replace(aligned, tip_z=0.00081),
+        replace(aligned, error=RADIAL_GAP + 1e-6),
     ):
         score = Score(lifted=True, inserted=True)
-        for i in range(1, 300):
+        for i in range(1, ticks):
             score.update(aligned, i * dt, dt)
         assert score.outcome == "running"
-        score.update(failure, 0.300, dt)
+        score.update(failure, DWELL, dt)
         assert score.stable_steps == 0
-        for i in range(301, 601):
+        for i in range(ticks + 1, 2 * ticks + 1):
             score.update(aligned, i * dt, dt)
         assert score.outcome == "success"
     score = Score()
