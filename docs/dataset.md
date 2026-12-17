@@ -27,11 +27,11 @@
 ```bash
 MUJOCO_GL=egl python expand_dataset.py
 python check_split.py --full build/full
-python train.py --data build/full/train --out build/full/bc.pt --device cuda
+python train.py --data build/full/train --validation build/full/val --out build/full/bc.pt --device cuda
 MUJOCO_GL=egl python evaluate.py --checkpoint build/full/bc.pt --validation build/full/split.csv --out build/full/bc_val
 ```
 
-마지막 두 명령은 후속 학습과 검증용이다. 검증은 저장된 전문가 행동을 따라가지 않고 분할표의 시작점에서 정책을 자율 실행한다. 검증 위치와 학습 위치의 최소 거리, 체크포인트의 학습 시드 일치 여부, 시험 시드 혼입 여부를 실행 전에 확인한다.
+클라우드 실험에서는 마지막 학습 옵션을 `--device cpu`로 실행했다. 검증은 저장된 전문가 행동을 따라가지 않고 분할표의 시작점에서 정책을 자율 실행한다. 검증 위치와 학습 위치의 최소 거리, 체크포인트의 학습 시드 일치 여부, 시험 시드 혼입 여부를 실행 전에 확인한다.
 
 클라우드 CPU에서 학습 208회, 검증 54회를 시도해 250개 에피소드를 채택했다. 분할 검사에서 초기 상태, 파일 수와 배열 크기, RGB 시점, XY 중복 여부를 확인했다. 검증 위치별 최근접 학습점 거리는 최소 5.012 mm, 평균 6.204 mm였다. 기존 예비 분할은 5 mm 기준에 미달해 새 검증 실행기가 차단하는 것도 확인했다.
 
