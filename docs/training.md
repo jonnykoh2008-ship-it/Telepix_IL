@@ -11,6 +11,18 @@
 - [학습](../train_act.py)은 시드 42, AdamW, 학습률 0.003에서 0.00015까지 코사인 감소, 업데이트당 자세별 16개 시연을 사용한다. 학습 손실은 표준화 행동 L1, KL 발산의 0.1배, 길이 분류 교차 엔트로피의 합이다. 1번째와 25회 간격 및 마지막 업데이트에서 KL 항을 뺀 검증 손실을 비교한다.
 - 클라우드 CPU에서 BC 대조군과 ACT는 같은 400개 학습 시연의 증강 특징과 100개 원본 검증 특징을 공유했다. 별도 실행 시에도 시드 42로 같은 전처리를 다시 수행한다. BC의 500 epoch와 ACT의 1,500회 미니배치 업데이트는 학습량이 다르다. 비교 대상은 두 정책 구성의 자율 조립 결과다.
 
+### ACT 파지 TCP 손실 비교
+
+기존 ACT와 같은 400개 시연의 증강 특징, 원본 검증 100개, 시드 42, 1,500회 업데이트를 사용했다. `--tcp-weight 0.025`를 주면 표준화 잔차를 절대 관절 명령으로 복원한 뒤 BC와 같은 파지 구간 20개 명령에 XYZ Smooth L1(단위 mm, β=0.5)을 적용한다. 체크포인트 선정에도 같은 항을 더한다. 회전 손실은 없다. 기본 가중치 0의 첫 학습·검증 손실 재현과 추가 항의 기울기 전파, 두 가중치 재로딩 후 검증 손실의 일치를 확인했다.
+
+기본 ACT 실행 결과를 유지한 채 아래 명령으로 추가 실험을 수행한다.
+
+```bash
+python train_act.py --tcp-weight 0.025 --out build/double/act_tcp.pt
+MUJOCO_GL=egl python evaluate.py --checkpoint build/double/act_tcp.pt --validation build/double/split.csv --out build/double/act_tcp_val
+python check_models.py --act-pair
+```
+
 ### 재현
 
 [500개 데이터 준비](dataset.md) 후 저장소 루트에서 실행한다. 기존 TCP 가중치 0.025의 실험은 데이터셋 문서의 명령을 따른다. 가중치와 평가 폴더 이름은 서로 구별한다.

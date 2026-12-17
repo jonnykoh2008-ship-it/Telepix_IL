@@ -13,10 +13,12 @@ from act import ACT
 from check_split import verify
 from dataset import CHUNK
 from double_dataset import DOUBLE
+from peg_task import build_task
+from tcp import PinchFK
 from train import load_demos, make_batches
 
 
-def objective(net, batches, batch_size=None):
+def objective(net, batches, batch_size=None, *, fk=None, tcp_weight=0.0):
     loss = 0
     for r, (imgs, q, y) in enumerate(batches):
         t, b = q.shape[:2]
@@ -32,6 +34,14 @@ def objective(net, batches, batch_size=None):
         pred, kl = net.decode(
             imgs, q, r, block, target if net.training else None, valid
         )
+        if tcp_weight:
+            # Decode normalized residuals to absolute joint targets before FK.
+            commands = net.offset[r, block, None] + pred * net.scale[r, block, None]
+            loss = loss + tcp_weight * F.smooth_l1_loss(
+                fk.grasp_mm(commands, net.lengths[r]),
+                fk.grasp_mm(y, net.lengths[r]),
+                beta=0.5,
+            )
         logits = net.gate(net.encoder(imgs[0]))
         labels = torch.full((b,), r, device=q.device, dtype=torch.long)
         loss = (
@@ -43,7 +53,12 @@ def objective(net, batches, batch_size=None):
     return loss
 
 
-def fit(train, val, steps, batch_size, device, out):
+def fit(train, val, steps, batch_size, device, out, tcp_weight=0.0):
+    fk = (
+        PinchFK(build_task()).to(device=device, dtype=torch.float32)
+        if tcp_weight
+        else None
+    )
     demos, seeds = train
     held, held_seeds = val
     if seeds & held_seeds:
@@ -62,7 +77,7 @@ def fit(train, val, steps, batch_size, device, out):
         for step in range(1, steps + 1):
             net.train()
             opt.zero_grad()
-            loss = objective(net, batches, batch_size)
+            loss = objective(net, batches, batch_size, fk=fk, tcp_weight=tcp_weight)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(
                 net.parameters(), 1.0, error_if_nonfinite=True
@@ -72,7 +87,9 @@ def fit(train, val, steps, batch_size, device, out):
             if step in (1, steps) or step % 25 == 0:
                 net.eval()
                 with torch.inference_mode():
-                    score = objective(net, validation).item()
+                    score = objective(
+                        net, validation, fk=fk, tcp_weight=tcp_weight
+                    ).item()
                 if not np.isfinite(score):
                     raise ValueError("Non-finite validation loss")
                 writer.writerow([step, loss.item(), score])
@@ -85,6 +102,7 @@ def fit(train, val, steps, batch_size, device, out):
                         "lengths": lengths,
                         "train_seeds": sorted(seeds),
                         "step": step,
+                        "tcp_weight": tcp_weight,
                     }
                     torch.save(checkpoint, out)
                 print(
@@ -100,13 +118,23 @@ def fit(train, val, steps, batch_size, device, out):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", type=Path, default=DOUBLE)
-    p.add_argument("--out", type=Path, default=DOUBLE / "act.pt")
+    p.add_argument("--out", type=Path, default=None)
     p.add_argument("--steps", type=int, default=1500)
     p.add_argument(
         "--batch", type=int, default=16, help="Episodes per trajectory length"
     )
     p.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    p.add_argument(
+        "--tcp-weight",
+        type=float,
+        default=0.0,
+        help="Grasp TCP Smooth L1 weight per mm",
+    )
     args = p.parse_args()
+    if not np.isfinite(args.tcp_weight) or args.tcp_weight < 0:
+        p.error("Invalid TCP weight")
+    if args.out is None:
+        args.out = args.root / ("act_tcp.pt" if args.tcp_weight else "act.pt")
     if min(args.steps, args.batch) < 1:
         p.error("Positive steps and batch size required")
     torch.set_num_threads(1)
@@ -116,4 +144,4 @@ if __name__ == "__main__":
         (args.root / "train").glob("*.h5"), np.random.default_rng(42), parallel=True
     )
     val = load_demos((args.root / "val").glob("*.h5"))
-    fit(train, val, args.steps, args.batch, args.device, args.out)
+    fit(train, val, args.steps, args.batch, args.device, args.out, args.tcp_weight)

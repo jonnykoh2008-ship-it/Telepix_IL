@@ -10,6 +10,8 @@ MuJoCo에서 Doosan A0912와 Robotiq 2F-85로 바닥의 원형 핀을 집어 고
 
 [학습·검증 재현](docs/training.md) · [실패 분석](docs/evaluation.md) · [모델별 가중치 식별](docs/results/selected.sha256)
 
+[ACT에 파지 TCP 손실을 추가한 비교](docs/evaluation.md)에서는 91/100에 성공해 기존 ACT(94/100)를 유지했다.
+
 ## 확정한 비교 계획
 
 직경 간극 1 mm에서 BC와 ACT의 기립·수평별 일반화 성능을 비교한다. [성공 기준](docs/requirements.md#fr-02)은 진입과 안착 모두 XY 오차 0.5 mm 이하를 요구한다. 하이브리드 제어는 후속 과제로 보류한다.
