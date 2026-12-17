@@ -104,7 +104,9 @@ def make_batches(demos, lengths, device, net=None):
     return batches
 
 
-def objective(net, batches, lengths, device, fk=None, tcp_weight=0.0):
+def objective(
+    net, batches, lengths, device, fk=None, tcp_weight=0.0, rotation_weight=0.0
+):
     loss = 0
     for r, (imgs, q, y) in enumerate(batches):
         if net.training:
@@ -117,6 +119,10 @@ def objective(net, batches, lengths, device, fk=None, tcp_weight=0.0):
             tcp = fk.grasp_mm(pred, lengths[r])
             target = fk.grasp_mm(y, lengths[r])
             loss = loss + tcp_weight * F.smooth_l1_loss(tcp, target, beta=0.5)
+            if rotation_weight:
+                loss = (
+                    loss + rotation_weight * fk.grasp_angle(pred, y, lengths[r]).mean()
+                )
         errors = (pred - y) / net.scale[r, sl, None]
         valid = errors.transpose(1, 2).flatten(0, 1)[: lengths[r]]
         logits = net.gate(net.encoder(imgs[0]))
@@ -125,10 +131,10 @@ def objective(net, batches, lengths, device, fk=None, tcp_weight=0.0):
     return loss
 
 
-def fit(paths, epochs, device, validation=None, tcp_weight=0.0):
+def fit(paths, epochs, device, validation=None, tcp_weight=0.0, rotation_weight=0.0):
     paths = sorted(paths)
     fk = None
-    if tcp_weight:
+    if tcp_weight or rotation_weight:
         from peg_task import build_task
         from tcp import PinchFK
 
@@ -150,7 +156,7 @@ def fit(paths, epochs, device, validation=None, tcp_weight=0.0):
     for epoch in range(1, epochs + 1):
         net.train()
         opt.zero_grad()
-        loss = objective(net, batches, lengths, device, fk, tcp_weight)
+        loss = objective(net, batches, lengths, device, fk, tcp_weight, rotation_weight)
         loss.backward()
         opt.step()
         if not torch.isfinite(loss):
@@ -158,7 +164,9 @@ def fit(paths, epochs, device, validation=None, tcp_weight=0.0):
         if validation is not None:
             net.eval()
             with torch.no_grad():
-                score = objective(net, held, lengths, device, fk, tcp_weight).item()
+                score = objective(
+                    net, held, lengths, device, fk, tcp_weight, rotation_weight
+                ).item()
             if not np.isfinite(score):
                 raise RuntimeError("Non-finite validation loss")
             history.append((epoch, loss.item(), score))
@@ -175,6 +183,7 @@ def fit(paths, epochs, device, validation=None, tcp_weight=0.0):
         "state": state if history else net.state_dict(),
         "epoch": best_epoch if history else epochs,
         "tcp_weight": tcp_weight,
+        "rotation_weight": rotation_weight,
         "history": history,
         "lengths": lengths,
         "train_seeds": sorted(seeds),
@@ -187,7 +196,7 @@ if __name__ == "__main__":
     p.add_argument(
         "--validation", type=Path, help="Expanded validation directory alongside train"
     )
-    p.add_argument("--out", type=Path, default=ROOT / "bc.pt")
+    p.add_argument("--out", type=Path, default=None)
     p.add_argument("--epochs", type=int, default=500)
     p.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
     p.add_argument(
@@ -196,9 +205,19 @@ if __name__ == "__main__":
         default=0.0,
         help="Grasp TCP Smooth L1 weight per mm",
     )
+    p.add_argument(
+        "--rotation-weight",
+        type=float,
+        default=0.0,
+        help="Mean grasp orientation error weight per radian",
+    )
     a = p.parse_args()
+    if not np.isfinite(a.rotation_weight) or a.rotation_weight < 0:
+        p.error("Invalid rotation weight")
     if a.tcp_weight < 0 or not np.isfinite(a.tcp_weight):
         p.error("Invalid TCP weight")
+    if a.out is None:
+        a.out = ROOT / ("bc_pose.pt" if a.rotation_weight else "bc.pt")
     if a.epochs < 1:
         p.error("epochs must be positive")
     torch.set_num_threads(1)
@@ -212,7 +231,14 @@ if __name__ == "__main__":
             p.error("Use sibling train and val directories")
         verify(root, True)
         validation = a.validation.glob("*.h5")
-    model = fit(a.data.glob("*.h5"), a.epochs, a.device, validation, a.tcp_weight)
+    model = fit(
+        a.data.glob("*.h5"),
+        a.epochs,
+        a.device,
+        validation,
+        a.tcp_weight,
+        a.rotation_weight,
+    )
     a.out.parent.mkdir(parents=True, exist_ok=True)
     history = model.pop("history")
     if history:

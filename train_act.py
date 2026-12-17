@@ -18,7 +18,9 @@ from tcp import PinchFK
 from train import load_demos, make_batches
 
 
-def objective(net, batches, batch_size=None, *, fk=None, tcp_weight=0.0):
+def objective(
+    net, batches, batch_size=None, *, fk=None, tcp_weight=0.0, rotation_weight=0.0
+):
     loss = 0
     for r, (imgs, q, y) in enumerate(batches):
         t, b = q.shape[:2]
@@ -34,7 +36,7 @@ def objective(net, batches, batch_size=None, *, fk=None, tcp_weight=0.0):
         pred, kl = net.decode(
             imgs, q, r, block, target if net.training else None, valid
         )
-        if tcp_weight:
+        if tcp_weight or rotation_weight:
             # Decode normalized residuals to absolute joint targets before FK.
             commands = net.offset[r, block, None] + pred * net.scale[r, block, None]
             loss = loss + tcp_weight * F.smooth_l1_loss(
@@ -42,6 +44,12 @@ def objective(net, batches, batch_size=None, *, fk=None, tcp_weight=0.0):
                 fk.grasp_mm(y, net.lengths[r]),
                 beta=0.5,
             )
+            if rotation_weight:
+                loss = (
+                    loss
+                    + rotation_weight
+                    * fk.grasp_angle(commands, y, net.lengths[r]).mean()
+                )
         logits = net.gate(net.encoder(imgs[0]))
         labels = torch.full((b,), r, device=q.device, dtype=torch.long)
         loss = (
@@ -53,10 +61,12 @@ def objective(net, batches, batch_size=None, *, fk=None, tcp_weight=0.0):
     return loss
 
 
-def fit(train, val, steps, batch_size, device, out, tcp_weight=0.0):
+def fit(
+    train, val, steps, batch_size, device, out, tcp_weight=0.0, rotation_weight=0.0
+):
     fk = (
         PinchFK(build_task()).to(device=device, dtype=torch.float32)
-        if tcp_weight
+        if tcp_weight or rotation_weight
         else None
     )
     demos, seeds = train
@@ -77,7 +87,14 @@ def fit(train, val, steps, batch_size, device, out, tcp_weight=0.0):
         for step in range(1, steps + 1):
             net.train()
             opt.zero_grad()
-            loss = objective(net, batches, batch_size, fk=fk, tcp_weight=tcp_weight)
+            loss = objective(
+                net,
+                batches,
+                batch_size,
+                fk=fk,
+                tcp_weight=tcp_weight,
+                rotation_weight=rotation_weight,
+            )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(
                 net.parameters(), 1.0, error_if_nonfinite=True
@@ -88,7 +105,11 @@ def fit(train, val, steps, batch_size, device, out, tcp_weight=0.0):
                 net.eval()
                 with torch.inference_mode():
                     score = objective(
-                        net, validation, fk=fk, tcp_weight=tcp_weight
+                        net,
+                        validation,
+                        fk=fk,
+                        tcp_weight=tcp_weight,
+                        rotation_weight=rotation_weight,
                     ).item()
                 if not np.isfinite(score):
                     raise ValueError("Non-finite validation loss")
@@ -103,6 +124,7 @@ def fit(train, val, steps, batch_size, device, out, tcp_weight=0.0):
                         "train_seeds": sorted(seeds),
                         "step": step,
                         "tcp_weight": tcp_weight,
+                        "rotation_weight": rotation_weight,
                     }
                     torch.save(checkpoint, out)
                 print(
@@ -130,11 +152,25 @@ if __name__ == "__main__":
         default=0.0,
         help="Grasp TCP Smooth L1 weight per mm",
     )
+    p.add_argument(
+        "--rotation-weight",
+        type=float,
+        default=0.0,
+        help="Mean grasp orientation error weight per radian",
+    )
     args = p.parse_args()
+    if not np.isfinite(args.rotation_weight) or args.rotation_weight < 0:
+        p.error("Invalid rotation weight")
     if not np.isfinite(args.tcp_weight) or args.tcp_weight < 0:
         p.error("Invalid TCP weight")
     if args.out is None:
-        args.out = args.root / ("act_tcp.pt" if args.tcp_weight else "act.pt")
+        args.out = args.root / (
+            "act_pose.pt"
+            if args.rotation_weight
+            else "act_tcp.pt"
+            if args.tcp_weight
+            else "act.pt"
+        )
     if min(args.steps, args.batch) < 1:
         p.error("Positive steps and batch size required")
     torch.set_num_threads(1)
@@ -144,4 +180,13 @@ if __name__ == "__main__":
         (args.root / "train").glob("*.h5"), np.random.default_rng(42), parallel=True
     )
     val = load_demos((args.root / "val").glob("*.h5"))
-    fit(train, val, args.steps, args.batch, args.device, args.out, args.tcp_weight)
+    fit(
+        train,
+        val,
+        args.steps,
+        args.batch,
+        args.device,
+        args.out,
+        args.tcp_weight,
+        args.rotation_weight,
+    )

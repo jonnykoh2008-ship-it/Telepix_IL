@@ -11,6 +11,24 @@
 - [학습](../train_act.py)은 시드 42, AdamW, 학습률 0.003에서 0.00015까지 코사인 감소, 업데이트당 자세별 16개 시연을 사용한다. 학습 손실은 표준화 행동 L1, KL 발산의 0.1배, 길이 분류 교차 엔트로피의 합이다. 1번째와 25회 간격 및 마지막 업데이트에서 KL 항을 뺀 검증 손실을 비교한다.
 - 클라우드 CPU에서 BC 대조군과 ACT는 같은 400개 학습 시연의 증강 특징과 100개 원본 검증 특징을 공유했다. 별도 실행 시에도 시드 42로 같은 전처리를 다시 수행한다. BC의 500 epoch와 ACT의 1,500회 미니배치 업데이트는 학습량이 다르다. 비교 대상은 두 정책 구성의 자율 조립 결과다.
 
+### BC·ACT 파지 위치와 회전 손실
+
+[순기구학](../tcp.py)으로 예측·전문가 목표 관절각을 각각 TCP 회전행렬로 변환한다. 상대 회전행렬의 반대칭 성분과 대각합에서 atan2로 최단 회전각(0~π rad)을 계산한다. 두 모델 모두 기존 XYZ 손실 가중치 0.025를 유지하고 파지 구간 20개 명령의 평균 회전각에 0.25를 곱해 더했다. 예를 들어 0.1 rad 오차는 손실에 0.025를 더한다. 탐색 없이 정한 실험값이다. 회전 가중치 기본값 0은 이전 동작을 유지한다. 모델별 검증 손실에도 같은 항을 반영했다.
+
+[검사](../check_tcp.py)는 무작위 자세 32개에서 MuJoCo 회전행렬과 대조하고 수치 미분, 0°·90°·180°에서 각도 및 유한한 기울기를 확인한다. 클라우드 CPU에서 기존 실험의 전처리 특징을 재사용했다. 시드 42와 동일한 입력으로 재현하려면 [기존 실험](#재현)에 이어 아래 명령을 사용한다.
+
+```bash
+export MUJOCO_GL=egl
+python check_tcp.py
+python train.py --data build/double/train --validation build/double/val --tcp-weight 0.025 --rotation-weight 0.25 --out build/double/bc_pose.pt
+python train_act.py --tcp-weight 0.025 --rotation-weight 0.25 --out build/double/act_pose.pt
+for model in bc_pose act_pose; do
+    python evaluate.py --checkpoint "build/double/$model.pt" --validation build/double/split.csv --out "build/double/${model}_val"
+done
+python check_models.py --pose-loss bc
+python check_models.py --pose-loss act
+```
+
 ### ACT 파지 TCP 손실 비교
 
 기존 ACT와 같은 400개 시연의 증강 특징, 원본 검증 100개, 시드 42, 1,500회 업데이트를 사용했다. `--tcp-weight 0.025`를 주면 표준화 잔차를 절대 관절 명령으로 복원한 뒤 BC와 같은 파지 구간 20개 명령에 XYZ Smooth L1(단위 mm, β=0.5)을 적용한다. 체크포인트 선정에도 같은 항을 더한다. 회전 손실은 없다. 기본 가중치 0의 첫 학습·검증 손실 재현과 추가 항의 기울기 전파, 두 가중치 재로딩 후 검증 손실의 일치를 확인했다.
