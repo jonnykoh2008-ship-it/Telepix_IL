@@ -2,6 +2,23 @@
 
 [문서 인덱스](README.md) · [FR-06](requirements.md#fr-06) · [실행 명령](run.md)
 
+## 손실함수 비교 결론
+
+동일한 검증 위치 50곳에서 자세별로 50회씩 실행했다. 표의 수치는 성공 횟수다. 위치와 회전은 [기본 손실에 추가한 항](training.md)을 뜻한다.
+
+| 모델 | TCP 추가 항 | 기립 | 수평 | 합계 |
+|---|---|---:|---:|---:|
+| [BC](results/plain_validation.csv) | 없음 | 21 | 44 | 65 |
+| [BC](results/double_bc_validation.csv) | 위치 | 33 | 39 | 72 |
+| [BC](results/bc_pose_validation.csv) | 위치·회전 | 34 | 35 | 69 |
+| [ACT](results/act_validation.csv) | 없음 | 47 | 47 | 94 |
+| [ACT](results/act_tcp_validation.csv) | 위치 | 47 | 44 | 91 |
+| [ACT](results/act_pose_validation.csv) | 위치·회전 | 46 | 46 | 92 |
+
+전체 검증 성공률로 BC는 위치 손실 적용 모델, ACT는 기본 모델을 선정하고 이번 손실함수 실험을 종료했다. 두 모델의 최종 시험은 별도로 진행한다.
+
+회전 손실을 추가하면 수평 시연의 전문가 관측에서 평균 회전 오차가 감소했지만 자율 실행에서는 증가했다. 단일 시드와 회전 가중치 한 값으로는 원인을 분리하기 어렵다. 후속 연구에서는 큰 오차가 발생한 궤적을 분석하고, 원통 핀과 평행 그리퍼의 대칭성을 고려한 회전 오차 정의가 적절한지 검토한다.
+
 ## 파지 회전 손실 추가 검증
 
 위치 손실에 [회전 손실](training.md)을 더해 같은 400개로 재학습하고 같은 검증 위치 50곳에서 자세별로 한 번씩 실행했다. [BC 488 epoch](results/bc_pose_loss.csv)와 [ACT 1,500 step](results/act_pose_loss.csv)의 가중치를 재로딩해 각 검증 손실 최저값을 재현했다.
