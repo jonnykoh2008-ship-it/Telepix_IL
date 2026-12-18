@@ -10,6 +10,7 @@
 | 로봇 모델과 그리퍼 | [FR-01](requirements.md#fr-01) | [robot.md](robot.md) |
 | 원형 핀과 삽입 판정 | [FR-02](requirements.md#fr-02) | [task.md](task.md) |
 | 전문가 제어 | [FR-03](requirements.md#fr-03) | [expert.md](expert.md) |
+| 걸림 감지와 전문가 재시도 | [FR-03](requirements.md#fr-03) | [recovery.md](recovery.md) |
 | 전문가 데이터셋 | [FR-04](requirements.md#fr-04) | [dataset.md](dataset.md) |
 | 모방학습과 추론 | [FR-05](requirements.md#fr-05) | [training.md](training.md) |
 | 성공률과 실패 분석 | [FR-06](requirements.md#fr-06) | [evaluation.md](evaluation.md) |

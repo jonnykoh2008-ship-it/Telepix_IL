@@ -29,7 +29,7 @@ def joints(data):
     return data.qpos[:7].copy()  # 6 arm angles + right driver
 
 
-def collect(model, renderer, path, seed, mode):
+def collect(model, renderer, path, seed, mode, runner=None):
     from expert import run_expert
 
     frames, states, velocities, commands, stages, pin, gaps = [], [], [], [], [], [], []
@@ -44,9 +44,11 @@ def collect(model, renderer, path, seed, mode):
         pin.append(data.joint("pin_joint").qpos.copy())
         gaps.append(gap_mm(data))
 
-    result = run_expert(model, seed, store, mode=mode)
-    row = asdict(result)
-    if result.outcome == "success":
+    if runner is None:
+        row = asdict(run_expert(model, seed, store, mode=mode))
+    else:
+        row = runner(store)
+    if row["outcome"] == "success":
         target = path / f"{mode}_{seed}.h5"
         tmp = target.with_suffix(".tmp")
         with h5py.File(tmp, "w") as f:

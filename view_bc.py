@@ -20,9 +20,14 @@ ROOT = Path("build/full")
 def episode(model, row, folder, net, renderer):
     data = reset(model, int(row["seed"]), mode=row["pose"])
     score = Score()
+    stages = None
     if net is None:
         with np.load(folder / row["trace"]) as f:
             commands = f["action"]
+            if "stage" in f:
+                stages = f["stage"]
+                if len(stages) != len(commands):
+                    raise ValueError("Stage and action counts differ")
     else:
         from policy import Controller
 
@@ -39,11 +44,12 @@ def episode(model, row, folder, net, renderer):
 
         commands = predict()
     yield data, "ready"
-    for cmd in commands:
+    for i, cmd in enumerate(commands):
         if not np.isfinite(cmd).all():
             raise ValueError("Non-finite action")
         m = apply_action(model, data, score, cmd)
-        yield data, f"XY {1000 * m.error:.3f} mm   depth {1000 * m.depth:.2f} mm"
+        label = f"{stages[i]}  " if stages is not None else ""
+        yield data, f"{label}XY {1000 * m.error:.3f} mm   depth {1000 * m.depth:.2f} mm"
         if score.outcome != "running":
             break
     result = "success" if score.outcome == "success" else "failed"
