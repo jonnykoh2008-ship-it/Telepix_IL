@@ -24,6 +24,9 @@ from pih.sim.peg_task import (
 from pih.sim.record import record
 
 DOWN = np.diag([1.0, -1.0, -1.0]).ravel()
+# World XY pre-offset (m) applied during "insert" to cancel the drag when the
+# pads open. Zero for the v1 world; set from pih/expert/params_v2.json in v2.
+RELEASE_OFFSET = {"upright": (0.0, 0.0), "lying": (0.0, 0.0)}
 
 
 class IKError(RuntimeError):
@@ -135,6 +138,7 @@ def insertion(model, data, transfer, lying):
     xyz[2] -= 0.007
     yield move("enter", 13)
     xyz[2] -= measure(data).tip_z - (0.004 if lying else 0.003)
+    xyz[:2] -= RELEASE_OFFSET["lying" if lying else "upright"]
     yield move("insert", 16)
     yield move("release", 19, 0)
     xyz[2] = 0.19 if lying else 0.14

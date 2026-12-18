@@ -21,6 +21,7 @@ def load(path=V2):
     return {
         "nominal": {k: (np.array(v["tip_m"]), np.array(v["axis"])) for k, v in p["nominal"].items()},
         "release_bias": {k: tuple(v) for k, v in p["release_bias_mm"].items()},
+        "orig_release_offset": {k: np.array(v) for k, v in p.get("orig_expert_release_offset_m", {}).items()},
     }
 
 
@@ -30,3 +31,7 @@ def apply(params):
         es.NOMINAL[pose] = val
     for pose, val in params["release_bias"].items():
         es.RELEASE_BIAS[pose] = val
+    from pih.expert import expert as orig
+
+    for pose, val in params.get("orig_release_offset", {}).items():
+        orig.RELEASE_OFFSET[pose] = val
