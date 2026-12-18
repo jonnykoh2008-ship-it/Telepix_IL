@@ -1,10 +1,10 @@
 """Time budget with S2 spiral search: S0-S4 expert with the 12 s limit lifted.
 
-    MUJOCO_GL=egl python -m scripts.measure.v2.measure_v2_timebudget --workers 1
+    MUJOCO_GL=egl python -m scripts.measure.v2.measure_v2_timebudget --workers 2
 
-Cases: the 214 lying A-2 cases that used S2 in v1 (injected belief error,
+Cases: every other one of the 214 lying A-2 cases (107) that used S2 in v1 (injected belief error,
 perception noise 0) plus the val split with default noise, P2 C3,
-recalibrated parameters. The scorer limit is raised to 60 s in the worker
+recalibrated parameters. The scorer limit is raised to 30 s in the worker
 only, so each episode shows how long it actually needs.
 """
 
@@ -24,7 +24,7 @@ from scripts.measure.v1 import measure_a2 as ma2
 from scripts.measure.v2 import calibrate_v2 as C
 
 OUT = Path("docs/results/review/v2/timebudget")
-LIMIT = 60.0
+LIMIT = 30.0
 _model = None
 
 
@@ -49,11 +49,11 @@ def val_job(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--workers", type=int, default=2)
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     v1 = list(csv.DictReader(open("docs/results/review/a2_lying.csv")))
-    s2 = [(12, "lying", float(x["e_d"]), float(x["e_p"])) for x in v1 if int(x["s2_ticks"]) > 0]
+    s2 = [(12, "lying", float(x["e_d"]), float(x["e_p"])) for x in v1 if int(x["s2_ticks"]) > 0][::2]
     with ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn"), initializer=_init) as ex:
         a2 = list(ex.map(a2_job, s2, chunksize=4))
         val = list(ex.map(val_job, [(s, m) for s in C.VAL for m in ("upright", "lying")], chunksize=4))
@@ -62,7 +62,7 @@ def main():
     t = np.array([x["seconds"] for x in ok])
     print(f"A-2 S2 cases with {LIMIT:g} s: success {len(ok)}/{len(a2)} (12 s: {sum(x <= 12 for x in t)}), "
           f"success time p50 {np.percentile(t, 50):.2f} p90 {np.percentile(t, 90):.2f} p95 {np.percentile(t, 95):.2f} max {t.max():.2f} s")
-    for lim in (12, 14, 15, 16, 18, 20):
+    for lim in (12, 14, 15, 16, 18, 20, 25, 30):
         print(f"  limit {lim:>2} s -> {sum(x <= lim for x in t)}/{len(a2)}")
     for pose in ("upright", "lying"):
         r = [x for x in val if x["pose"] == pose]

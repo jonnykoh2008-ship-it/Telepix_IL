@@ -23,7 +23,7 @@ RADIAL_GAP = RADIUS - PIN_RADIUS
 HEIGHT = 0.020
 SIDES = 48
 CONTROL_HZ = 25
-TIME_LIMIT = 12.0
+TIME_LIMIT = 20.0  # v2: raised from 12 s to leave room for S2 spiral search (set by the user, 2026-12-18)
 DWELL = 0.50
 
 
