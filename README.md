@@ -49,4 +49,6 @@ XY 오차 기준을 적용해 학습에 쓰지 않은 위치 6곳에서 두 자�
 | `tests` | 환경·로봇·작업·전문가 점검 |
 | `legacy` | Telepix 원본 중 현재 코드가 쓰지 않는 BC/ACT 학습·평가·복구·뷰어·데이터 확장 |
 
+**브랜치:** `main`은 원본 제출 상태다. `v1`은 v1 월드에서 S0~S4 전문가와 검토 측정 A-1~A-3까지(review-v1 지점)이고, `v2`는 월드 v2(P2 C3)와 그 이후 작업이다. v2 시연으로 새로 학습하는 정책은 `v2` 브랜치의 `policy_v2/`에 코드·설정·결과 경로를 분리해 둔다. 기존 `pih/learning`과 `legacy/`의 정책 코드는 v1 물리에서 학습한 것이다.
+
 [설치 및 실행](docs/run.md) · [MuJoCo Viewer](docs/viewer.md) · [기능별 문서](docs/README.md) · [성공 기준](docs/requirements.md#fr-02) · [변경 이력](docs/changelog.md)
