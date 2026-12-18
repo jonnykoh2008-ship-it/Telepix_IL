@@ -22,6 +22,7 @@ def load(path=V2):
         "nominal": {k: (np.array(v["tip_m"]), np.array(v["axis"])) for k, v in p["nominal"].items()},
         "release_bias": {k: tuple(v) for k, v in p["release_bias_mm"].items()},
         "orig_release_offset": {k: np.array(v) for k, v in p.get("orig_expert_release_offset_m", {}).items()},
+        "orig_insert_offset": {k: np.array(v) for k, v in p.get("orig_expert_insert_offset_m", {}).items()},
     }
 
 
@@ -35,3 +36,5 @@ def apply(params):
 
     for pose, val in params.get("orig_release_offset", {}).items():
         orig.RELEASE_OFFSET[pose] = val
+    for pose, val in params.get("orig_insert_offset", {}).items():
+        orig.INSERT_OFFSET[pose] = val

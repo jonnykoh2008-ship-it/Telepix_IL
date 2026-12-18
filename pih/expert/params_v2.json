@@ -40,9 +40,19 @@
    0.0
   ],
   "lying": [
-   0.000452,
-   1.4e-05
+   0.0009,
+   0.0
   ]
  },
- "orig_expert_release_offset_note": "expert.py (fixed-length demo expert): mean release drag on calibration seeds 0-19 of calibrate_v2.CALIB; upright had none (0.002 mm)"
+ "orig_expert_release_offset_note": "expert.py lying release drag +0.452 mm (world x). Compensated by 0.25 mm during insert and 0.90 mm during release (grid on calibration seeds 0-7): final error 0.028 mm, pin stays within 0.23 mm of the bore axis, so demonstrations never push the pin into the wall (0.5 mm gap). A 0.452 mm pre-offset during insert alone gave 0.006 mm but pressed the pin to 0.45 mm and the retrained ACT learned to lean it on the wall.",
+ "orig_expert_insert_offset_m": {
+  "upright": [
+   0.0,
+   0.0
+  ],
+  "lying": [
+   0.00025,
+   0.0
+  ]
+ }
 }
