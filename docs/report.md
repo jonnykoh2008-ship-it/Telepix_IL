@@ -187,7 +187,7 @@ ACT(Action Chunking with Transformers)는 [Zhao et al., "Learning Fine-Grained B
 
 ## 6. 경량 ACT 모델 설계와 학습
 
-구현은 [policy.py](../pih/learning/policy.py)(영상 특징, 실행기)와 [act.py](../pih/learning/act.py)(ACT)에 있다. 최종 모델은 원본 작업의 경량 ACT를 코드 변경 없이 v2 시연 480개로 다시 학습한 것이다.
+구현은 [policy.py](../pih/learning/policy.py)(영상 특징, 실행기)와 [act.py](../pih/learning/act.py)(ACT)에 있다. 최종 모델은 원본 작업의 경량 ACT를 코드 변경 없이 v2 시연 480개로 다시 학습한 것이다. 구성별 파라미터 수, 계산 흐름, 재현 명령 같은 구현 세부는 [training.md](training.md)에 있다.
 
 ### 6.1 입력과 출력
 

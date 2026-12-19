@@ -1,10 +1,56 @@
 # 전문가 데이터셋
 
-[문서 인덱스](README.md) · [FR-04](requirements.md#fr-04) · [실행 안내](run.md)
+[문서 인덱스](README.md) · [FR-04](requirements.md#fr-04) · [실행 안내](run.md#v2-최종-정책-재현)
+
+앞부분은 현재 기준인 v2 시연 데이터셋, 뒷부분은 원본 작업(v1)의 수집 기록이다.
+
+## v2 시연 데이터셋 (현재 기준)
+
+[IK 전문가](expert.md)가 v2 월드에서 만든 성공 시연이다. 전문가는 시뮬레이터의 실제 핀 상태를 읽지만, 그 값은 진단용으로만 저장하고 정책 입력에는 쓰지 않는다.
+
+| 데이터 | 위치 | 시연 | 위치 출처 | 용도 |
+|---|---:|---:|---|---|
+| 학습 | 200 | 400 | 원본 분할표 [double_split.csv](results/double_split.csv)의 학습 위치 | 정책 학습 |
+| 모서리 보강 | 40 | 80 | [corner_seeds.csv](../policy_v2/corner_seeds.csv) | 정책 학습 |
+| 검증 | 50 | 100 | 원본 분할표의 검증 위치 | 체크포인트 선택, 자율 평가, 개발 판단 |
+| 시험 | 100 | 없음 | 원본 분할표의 시험 위치 | 독립 평가용 예약. 아직 평가하지 않음 |
+
+- 모든 시연이 성공했다. 한 위치의 기립·수평 두 시연은 같은 분할에 속한다.
+- 학습–검증 위치의 최소 거리는 5.003 mm다.
+- **모서리 보강:** 원본 무작위 분할에서 작업 영역의 두 모서리(+x+y, −x−y)에는 학습 위치가 없었다. 그 자리는 검증 위치가 차지하고 있어, "검증·시험 위치에서 5 mm 이상" 규칙으로는 평가 범위(±30 mm) 안에 학습 위치를 넣을 수 없었다. 그래서 [corners.py](../policy_v2/corners.py)가 네 모서리의 띠 |dx|, |dy| ∈ [20, 35] mm에서 모서리마다 10곳을 뽑는다(난수 시드 20261219, 에피소드 시드 600000부터). 검증·시험 위치에서 5 mm, 서로 2 mm 이상 떨어뜨렸고, 일부는 평가 범위 바깥에 있다. 핀 높이와 누운 방향은 에피소드 시드로 정한다.
+- **전문가 보정:** v2용 공칭값과 누운 핀의 삽입·해제 보정(0.25 mm, 0.90 mm)은 [params_v2.json](../pih/expert/params_v2.json)에서 읽는다([expert.md](expert.md#v2-월드용-보정-현재-기준)).
+
+### 에피소드 파일
+
+성공 에피소드 하나가 HDF5 파일 하나다. 정책 학습에 쓰는 것은 영상, 관절 상태, 명령뿐이다.
+
+| 항목 | 내용 |
+|---|---|
+| `rgb` | 정책 카메라 192×288 RGB. 명령 묶음 시작 틱마다(5틱 = 0.2초 간격) |
+| `qpos` | 관절 6개와 그리퍼 구동 관절(7차원) |
+| `action` | 틱마다 관절 목표각 6개와 그리퍼 명령 1개(0 열림, 200 파지) |
+| `rgb_tick`, `time` | 영상이 찍힌 틱 번호, 틱별 시각 |
+| 진단용 | `qvel`(관절 속도), `diagnostics/stage`(전문가 단계), `diagnostics/pin`(실제 핀 자세), `diagnostics/gap_mm`(패드 간격). 학습·실행에는 쓰지 않음 |
+
+궤적 길이는 기립 218틱(8.72초), 수평 289틱(11.56초)으로 고정이다. 이 고정 길이가 정책의 시점별 정규화를 가능하게 하고, 동시에 그리퍼를 시간표대로 여는 한계를 만든다([training.md](training.md#시간별-정규화와-보정량)).
+
+### 수집 명령
+
+```bash
+export MUJOCO_GL=egl
+python -m policy_v2.collect --split val        # build/v2/val, 100개, 2코어 약 3분
+python -m policy_v2.collect --split train      # build/v2/train, 400개, 약 11분
+python -m policy_v2.corners --per-corner 10    # 모서리 위치 40곳
+python -m policy_v2.collect --split corners    # build/v2/train_corners, 80개, 약 2분
+```
+
+수집기는 2개 프로세스로 병렬 실행하고, 폴더마다 `attempts.csv`에 시도 결과를 남긴다. 출력 폴더가 비어 있지 않으면 멈춘다.
+
+## 원본 작업(v1) 기록
 
 [수집기](../pih/learning/dataset.py)는 [IK 전문가](expert.md)의 명령 직전에 관측을 복사한다. 31 mm 홀에서 시드 0~23의 같은 XY에 기립과 수평을 각각 배치했다. 클라우드에서 48회 시도해 48개 성공 시연을 얻었다. [전체 시도](results/train_attempts.csv)는 실패도 기록하고 HDF5는 성공한 에피소드만 저장한다. 기본 수집 경로는 `build/il/train`이다. 데이터가 섞이지 않게 빈 디렉터리에만 쓴다.
 
-## 500개 시연과 TCP 손실 실험
+### 500개 시연과 TCP 손실 실험
 
 [새 분할표](results/double_split.csv)는 기존 학습 100곳, 검증 25곳, 시험 50곳을 각각 유지한다. 각 위치에서 기립과 수평을 한 번씩 사용한다.
 
@@ -18,7 +64,7 @@
 
 기존 250개를 재사용하고 256회를 추가 실행했다. 수평 해제 실패 3곳은 두 자세 모두 제외하고 보충했다. [학습 기록](results/double_train_attempts.csv)과 [검증 기록](results/double_val_attempts.csv)은 재사용한 시연과 신규 시도를 포함한다. 이전 수집에서 탈락한 시연은 이전 기록에만 있다.
 
-### 재현 명령
+#### 재현 명령
 
 로봇 모델을 빌드한 프로젝트 루트에서 실행한다. 500개 압축본을 풀었다면 분할 검사부터 시작한다. 직접 수집하려면 기존 250개를 `build/full`에 준비하고 새 경로 `build/double`이 없는 상태에서 첫 명령을 실행한다.
 
@@ -33,7 +79,7 @@ MUJOCO_GL=glfw python -m legacy.view_bc replay --folder build/double/bc_val --se
 
 실시간 추론은 마지막 명령의 `replay`를 `policy`로 바꾸고 `--checkpoint build/double/bc.pt`를 추가한다. 최종 시험에는 별도 출력 폴더와 `--test build/double/split.csv`를 사용한다.
 
-## 이전 250개 분할
+### 이전 250개 분할
 
 한 위치에서 기립 1회와 수평 1회를 각각 실행한다. 성공 에피소드 한 개가 HDF5 파일 한 개다. [위치표](results/full_split.csv)에는 위치별 시드와 시작 X, Y(m)를 기록했다. 한 위치의 두 자세와 모든 프레임은 같은 분할에 속한다.
 
@@ -49,7 +95,7 @@ MUJOCO_GL=glfw python -m legacy.view_bc replay --folder build/double/bc_val --se
 
 학습·검증은 두 자세가 모두 성공한 위치만 채택한다. 따라서 검증 결과는 전문가가 두 자세를 모두 해결한 위치에 한정된다. 시험은 전문가 성공 여부에 따라 선별하지 않는다. [학습 시도](results/full_train_attempts.csv)와 [검증 시도](results/full_val_attempts.csv)의 selected 열이 1인 시연만 사용한다. 핀 시작 좌표와 시드는 분할 검사와 환경 초기화에만 쓰고 정책 입력에서 제외한다.
 
-### 확대본 재현
+#### 확대본 재현
 
 로봇 모델을 빌드한 후 빈 경로에서 수집한다. 이미 확대본을 내려받았다면 저장소 루트에 압축을 풀고 두 번째 명령부터 실행한다. 기존 예비 학습 시연을 재사용하려면 첫 명령에 `--reuse build/il/train`을 추가한다.
 
@@ -64,7 +110,7 @@ MUJOCO_GL=egl python -m legacy.evaluate --checkpoint build/full/bc.pt --validati
 
 클라우드 CPU에서 학습 208회, 검증 54회를 시도해 250개 에피소드를 채택했다. 분할 검사에서 초기 상태, 파일 수와 배열 크기, RGB 시점, XY 중복 여부를 확인했다. 검증 위치별 최근접 학습점 거리는 최소 5.012 mm, 평균 6.204 mm였다. 기존 예비 분할은 5 mm 기준에 미달해 새 검증 실행기가 차단하는 것도 확인했다.
 
-## HDF5 에피소드
+### HDF5 에피소드
 
 기립은 T=218, 수평은 T=289다. RGB는 5 Hz, 관절 관측과 명령은 25 Hz다. K=ceil(T/5)이므로 각각 RGB 44장과 58장이다. 예비 48개 합계는 RGB 2,448장과 명령 12,168개다. 물리 스텝은 1 ms다.
 
@@ -82,7 +128,7 @@ MUJOCO_GL=egl python -m legacy.evaluate --checkpoint build/full/bc.pt --validati
 
 [재생 검사](../legacy/check_il.py)는 각 유형 첫 파일의 저장 명령을 실행해 모든 제어 시점의 관절과 핀 상태를 비교한다. [평가](evaluation.md)는 초기 XY 전체를 묶어 분리한다.
 
-## 예비 실험의 첫 분할
+### 예비 실험의 첫 분할
 
 시드마다 같은 XY에 기립과 수평을 모두 배치한다. [분할표](results/split.csv)의 한 행이 두 시도에 해당한다.
 
