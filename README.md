@@ -47,6 +47,6 @@ MUJOCO_GL=egl python -m scripts.eval.evaluate_act_world --world v2 \
 | `tests` | 환경·로봇·작업·전문가 점검 |
 | `legacy` | 원본 작업의 학습·평가 코드. ACT 학습은 `legacy.train_act`를 그대로 사용 |
 
-**브랜치:** `v2`가 이 결과의 기준이다. `main`은 원본 제출 상태다. `v1`은 원본 월드에서 S0~S4 전문가와 검토 측정 A-1~A-3까지의 상태다. 원본(v1) 실험의 BC·ACT 비교 기록은 [evaluation.md](docs/evaluation.md)와 [training.md](docs/training.md)에 남아 있다.
+**브랜치:** `main`이 최신 작업이며 이 결과의 기준이다. `v2`는 `main`과 같은 내용을 따라간다. `original`은 원본 제출 상태다. `v1`은 원본 월드에서 S0~S4 전문가와 검토 측정 A-1~A-3까지의 상태다. 원본(v1) 실험의 BC·ACT 비교 기록은 [evaluation.md](docs/evaluation.md)와 [training.md](docs/training.md)에 남아 있다.
 
 [설치 및 실행](docs/run.md) · [기능별 문서](docs/README.md) · [성공 기준](docs/requirements.md#fr-02)
