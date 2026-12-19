@@ -25,13 +25,13 @@ FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
 W, H = 1280, 720
 CLIPS = [
     ("act_upright_corner_success", "policy_v2/weights/act_v2c.pt", "upright", 10788,
-     "ACT (모서리 보강) · 기립 · 모서리 위치 (571, -129) mm · 성공"),
+     "최종 ACT · 기립 시작 · 모서리 위치 (571, -129) mm · 성공"),
     ("act_upright_corner_failure_before", "policy_v2/weights/act_v2_before_corners.pt", "upright", 10788,
-     "ACT (보강 전) · 같은 위치 · y 1.7 mm 어긋나 테두리에 걸린 채 놓음 · 실패"),
+     "보강 전 ACT(재학습 2) · 기립 시작 · 같은 위치 · 테두리에 걸린 채 놓음 · 실패"),
     ("act_lying_success", "policy_v2/weights/act_v2c.pt", "lying", 211,
-     "ACT (모서리 보강) · 수평 · 성공"),
+     "최종 ACT · 수평 시작 · 성공"),
     ("act_lying_failure", "policy_v2/weights/act_v2c.pt", "lying", 232,
-     "ACT (모서리 보강) · 수평 · 진입 실패"),
+     "최종 ACT · 수평 시작 · 진입 실패"),
 ]
 
 
