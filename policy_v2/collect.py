@@ -32,8 +32,23 @@ def _init():
     _state.update(model=model, renderer=mj.Renderer(model, *SHAPE))
 
 
+def _reset_at(xy):
+    """expert.reset with the start XY replaced before the first physics step."""
+    from pih.expert import expert as E
+    from pih.sim import peg_task
+
+    def reset(model, seed, *, mode="mixed"):
+        data = peg_task.reset(model, seed, mode=mode)
+        data.joint("pin_joint").qpos[:2] = xy
+        mj.mj_forward(model, data)
+        return data
+
+    E.reset = reset if xy is not None else peg_task.reset
+
+
 def job(args):
-    seed, mode, out = args
+    seed, mode, out = args[:3]
+    _reset_at(args[3] if len(args) > 3 else None)
     row = collect(_state["model"], _state["renderer"], Path(out), seed, mode)
     print(seed, mode, row["outcome"], row["first_failure"], flush=True)
     return row
@@ -41,15 +56,20 @@ def job(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--split", choices=("train", "val"), required=True)
+    ap.add_argument("--split", choices=("train", "val", "corners"), required=True,
+                    help="corners: policy_v2/corner_seeds.csv into build/v2/train_corners")
     ap.add_argument("--workers", type=int, default=2)
     a = ap.parse_args()
-    out = ROOT / a.split
+    out = ROOT / ("train_corners" if a.split == "corners" else a.split)
     if out.exists() and any(out.iterdir()):
         ap.error(f"{out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
-    seeds = [int(r["seed"]) for r in csv.DictReader(open("docs/results/double_split.csv")) if r["split"] == a.split]
-    jobs = [(s, m, str(out)) for s in seeds for m in MODES]
+    if a.split == "corners":
+        pos = list(csv.DictReader(open("policy_v2/corner_seeds.csv")))
+        jobs = [(int(r["seed"]), m, str(out), (float(r["x_m"]), float(r["y_m"]))) for r in pos for m in MODES]
+    else:
+        seeds = [int(r["seed"]) for r in csv.DictReader(open("docs/results/double_split.csv")) if r["split"] == a.split]
+        jobs = [(s, m, str(out)) for s in seeds for m in MODES]
     t0 = time.time()
     with ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn"), initializer=_init) as ex:
         rows = list(ex.map(job, jobs, chunksize=4))
