@@ -2,6 +2,11 @@
 
     MUJOCO_GL=egl python -m policy_v2.analysis.upright_entry build/v2/act.pt docs/results/review/v2/act/upright_entry_retrained2.json
 """
+import csv
+import json
+import sys
+
+import numpy as np
 from multiprocessing import get_context
 from concurrent.futures import ProcessPoolExecutor
 _s = {}
