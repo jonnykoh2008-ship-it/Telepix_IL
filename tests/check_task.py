@@ -15,6 +15,7 @@ from pih.sim.peg_task import (
     PIN_RADIUS,
     PIN_XY,
     RADIAL_GAP,
+    RADIUS,
     SPREAD,
     TIME_LIMIT,
     Score,
@@ -139,7 +140,8 @@ def check_scoring(aligned):
     assert not score.lifted
     score.update(replace(held, clearance=0.030, tilt=90, tip_z=0.045), 2 * dt, dt)
     assert score.lifted and not score.inserted
-    score.update(replace(held, error=RADIAL_GAP + 1e-6), 3 * dt, dt)
+    # v2: no XY tolerance, but the tip must be over the bore (depth is 0 outside it).
+    score.update(replace(held, error=RADIUS + 1e-6, tip_z=0.015), 3 * dt, dt)
     assert not score.inserted
     score.update(replace(held, error=RADIAL_GAP, tip_z=0.015), 4 * dt, dt)
     assert score.inserted and score.outcome == "running"
@@ -156,7 +158,7 @@ def check_scoring(aligned):
         replace(aligned, released=False),
         replace(aligned, tilt=1.01),
         replace(aligned, tip_z=0.00081),
-        replace(aligned, error=RADIAL_GAP + 1e-6),
+        replace(aligned, error=RADIUS + 1e-6),
     ):
         score = Score(lifted=True, inserted=True)
         for i in range(1, ticks):

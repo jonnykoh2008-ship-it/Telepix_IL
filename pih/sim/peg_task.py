@@ -161,7 +161,10 @@ class Measurement:
 
     @property
     def seated(self):
-        return self.error <= RADIAL_GAP and self.tip_z < 0.0008 and self.tilt <= 1
+        # v2: no XY tolerance. Fully inserted, the bore limits the XY error to the
+        # radial gap; any excess is soft-contact overlap with the wall (review
+        # measurements, section 12). depth > 0 already requires the tip over the bore.
+        return self.depth > HEIGHT - 0.0008 and self.tilt <= 1
 
 
 def pin_geometry(data):
@@ -209,7 +212,7 @@ class Score:
             self.lifted = False
         if m.grasped and m.clearance >= 0.030:
             self.lifted = True
-        if self.lifted and m.grasped and m.depth >= 0.005 and m.error <= RADIAL_GAP:
+        if self.lifted and m.grasped and m.depth >= 0.005:
             self.inserted = True
         if self.inserted and m.seated and m.released:
             self.stable_steps += 1
