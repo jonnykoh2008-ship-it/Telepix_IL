@@ -1,54 +1,52 @@
 # 모방학습 기반 비정형 초기 자세의 원형 핀 정밀 조립 및 일반화 성능 분석
 
-MuJoCo에서 Doosan A0912와 Robotiq 2F-85로 바닥의 원형 핀을 집어 고정 홀에 삽입한다. 지름 30 mm인 핀은 서 있거나 임의 방향으로 누워 있다. 홀 내경은 31 mm다.
+MuJoCo에서 Doosan A0912와 Robotiq 2F-85로 바닥의 원형 핀을 집어 고정 홀에 삽입한다. 지름 30 mm인 핀은 서 있거나 임의 방향으로 누워 있다. 홀 내경은 31 mm(반경 간극 0.5 mm)이고 모따기는 없다. 전문가 시연으로 ACT를 학습하고, 학습에 쓰지 않은 초기 위치에서 성공률을 측정했다.
 
-[모듈형 전문가](docs/expert.md)가 핀을 이송하고 기울기와 중심 오차를 순서대로 보정한다. 성공 시연 400개로 [BC와 경량 ACT](docs/training.md)를 학습했다. 정책은 초기·현재 RGB와 관절각으로 다음 5개 명령을 예측한다.
+**[결과 리포트](docs/report.md)** · **[결과 영상](docs/results/videos/results.mp4)** · [측정 기록](docs/review_measurements.md) · [변경 이력](docs/changelog.md)
 
-[걸림 감지와 전문가 재시도](docs/recovery.md)는 ACT 검증 기록을 이용한 별도 진단 실험이다. 학습 정책의 성능에 포함하지 않는다.
+## 결과
 
-## 검증 결과
+학습에 쓰지 않은 검증 위치 50곳에서 기립·수평을 각각 1회씩, 모두 100회 실행했다(v2 월드, 가중치 고정).
 
-학습에서 제외한 위치 50곳에서 기립·수평을 각각 실행했다. TCP 손실이 없는 BC는 65/100, 기준으로 확정한 TCP 손실 BC는 72/100, 경량 ACT는 94/100에 성공했다. 모델별 최종 시험 200회는 아직 실행하지 않았다.
+| 정책 | 기립 | 수평 | 합계 |
+|---|---|---|---|
+| **ACT, v2 시연 480개 (최종)** | **50/50** | **47/50** | **97/100** |
+| 원본 ACT(v1 시연)를 v2 월드에서 실행 | 47/50 | 28/50 | 75/100 |
 
-[학습·검증 재현](docs/training.md) · [실패 분석](docs/evaluation.md) · [모델별 가중치 식별](docs/results/selected.sha256)
+- **v2 월드:** 원본(v1) 접촉 모델은 누운 핀을 잡을 때 점 접촉이 만든 인공 짝힘으로 핀이 손 안에서 미끄러졌다. v2는 형상과 마찰계수는 그대로 두고 패드 충돌 형상과 마찰 솔버만 바꿔 이를 없앴다. 원본 ACT의 수평 성능은 이 결함을 외운 결과였다.
+- **성공 기준:** 삽입 깊이 19.2 mm 초과, 기울기 1° 이하, 해제, 0.5 s 유지로 판정한다. XY 오차 0.5 mm 조건은 끝까지 들어간 핀의 경우 반경 간극과 같아서, 결국 시뮬레이터 접촉 겹침을 재고 있었다. 그래서 판정에서 빼고 기록만 한다([근거](docs/report.md#성공-기준의-변경)).
+- **최종 정책의 시연:** 원본 분할 200곳의 시연에, 학습 위치가 비어 있던 작업 영역 모서리 40곳을 더한 480개로 학습했다([실패 분석](docs/report.md#6-실패-원인-분석)).
 
-[ACT에 파지 TCP 손실을 추가한 비교](docs/evaluation.md)에서는 91/100에 성공해 기존 ACT(94/100)를 유지했다.
+## 빠른 재현
 
-[파지 위치와 회전 손실을 함께 적용한 검증](docs/evaluation.md)에서는 BC 69/100, ACT 92/100에 성공해 기존 모델을 유지했다.
+Ubuntu 24.04, Python 3.12, EGL 기준이다. 상세 절차는 [실행 안내](docs/run.md#v2-최종-정책-재현)에 있다.
 
-## 확정한 비교 계획
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install -r requirements-sim.txt pillow
+python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+python -m pih.sim.build_robot          # 원본 모델을 내려받아 build/robot/ 생성
+python -m tests.check_task             # 작업 월드와 성공 판정 점검
+# 저장소에 포함된 최종 가중치로 검증 100회 평가 (2코어 CPU 약 4분)
+MUJOCO_GL=egl python -m scripts.eval.evaluate_act_world --world v2 \
+  --checkpoint policy_v2/weights/act_v2c.pt --tag _final
+```
 
-직경 간극 1 mm에서 BC와 ACT의 기립·수평별 일반화 성능을 비교한다. [성공 기준](docs/requirements.md#fr-02)은 v2부터 삽입 깊이, 기울기, 해제로 판정한다. XY 오차 0.5 mm 기준은 시뮬레이터 접촉 겹침을 재는 것으로 드러나 판정에서 뺐다. 하이브리드 제어는 후속 과제로 보류한다.
-
-[확대 데이터셋과 재현 명령](docs/dataset.md)은 학습 200개와 검증 50개를 사용한다. 검증 시작점은 모든 학습 시작점에서 5 mm 이상 떨어져 있다. 최종 시험용 위치 50곳은 별도로 예약했다.
-
-## TCP 손실 BC 검증 결과
-
-[500개 에피소드와 재현 명령](docs/dataset.md)으로 파지 TCP 손실을 추가해 학습했다. [검증 100회](docs/evaluation.md) 중 기립 33/50, 수평 39/50으로 총 72회 성공했다. 이전과 같은 검증 50회에서는 기립 성공 수가 늘고 수평 성공 수가 줄었다. 최종 시험은 정책당 200회를 예약했다.
-
-## 확대 BC 검증 결과
-
-학습 200개로 훈련한 뒤 검증 손실이 가장 낮은 264 epoch를 선택했다. [검증 위치 자율 조립](docs/evaluation.md)은 기립 11/25, 수평 22/25로 총 33/50(66%)에 성공했다. 이후 확대 실험과 분리한 예비 결과다.
-
-## 기존 BC 예비 실험
-
-XY 오차 기준을 적용해 학습에 쓰지 않은 위치 6곳에서 두 자세를 각각 시험했다. 전문가는 12/12, 학습 정책은 7/12에 성공했다. [시도별 결과와 실패 분석](docs/evaluation.md)에서 같은 배치에 관절 명령 변화량을 제한한 실험도 비교할 수 있다.
+모든 명령은 저장소 루트에서 `python -m 패키지.모듈` 형태로 실행한다. 결과는 `docs/results/review/v2/act/act_v2_final.csv`에 저장된다.
 
 ## 코드 구조
 
-모든 명령은 저장소 루트에서 `python -m 패키지.모듈` 형태로 실행한다(예: `python -m tests.check_task`). 결과 경로 `build/`, `docs/results/`는 루트 기준이다.
-
 | 폴더 | 내용 |
 |---|---|
-| `pih/sim` | 작업 월드(`peg_task`), 로봇 모델 생성(`build_robot`), 월드 v2 변형(`world_v2`), 외력 추정(`sensing`), 영상 기록(`record`) |
-| `pih/expert` | S0~S4 탐색 삽입 전문가(`expert_search`), 파지·이송 계획(`expert`, v1 원본이며 S0~S4가 사용) |
-| `pih/learning` | 데이터셋 상수, 증강, BC/ACT 정책, 탐색 정책(보류) |
-| `scripts/data` | 탐색 시연 수집, 보충 수집, 파지 오차(E0) 측정 |
-| `scripts/train`, `scripts/eval` | 탐색 정책 학습·평가(보류) |
-| `scripts/measure/v1`, `v2` | 검토 측정 A-1~A-3과 월드 v2 1~5단계 측정·그림 |
+| `pih/sim` | 작업 월드(`peg_task`), 로봇 모델 생성(`build_robot`), v2 접촉 모델(`world_v2`), 외력 추정(`sensing`), 영상 기록(`record`) |
+| `pih/expert` | 시연용 IK 전문가(`expert`), 센서리스 탐색 전문가 S0~S4(`expert_search`), v2 보정값(`params_v2.json`) |
+| `pih/learning` | 데이터셋 형식, 증강, 경량 ACT/BC |
+| `policy_v2` | v2 시연 수집(`collect`), 모서리 위치(`corners`), 학습(`train`), 영상(`video`), 시연 분석(`analysis/`), 가중치(`weights/`) |
+| `scripts/eval` | 고정 가중치 평가(`evaluate_act_world`) |
+| `scripts/measure` | 접촉 모델·전문가 검토 측정(v1, v2) |
 | `tests` | 환경·로봇·작업·전문가 점검 |
-| `legacy` | Telepix 원본 중 현재 코드가 쓰지 않는 BC/ACT 학습·평가·복구·뷰어·데이터 확장 |
+| `legacy` | 원본 작업의 학습·평가 코드. ACT 학습은 `legacy.train_act`를 그대로 사용 |
 
-**브랜치:** `main`은 원본 제출 상태다. `v1`은 v1 월드에서 S0~S4 전문가와 검토 측정 A-1~A-3까지(review-v1 지점)이고, `v2`는 월드 v2(P2 C3)와 그 이후 작업이다. v2 시연으로 새로 학습하는 정책은 `v2` 브랜치의 `policy_v2/`에 코드·설정·결과 경로를 분리해 둔다. 기존 `pih/learning`과 `legacy/`의 정책 코드는 v1 물리에서 학습한 것이다.
+**브랜치:** `v2`가 이 결과의 기준이다. `main`은 원본 제출 상태다. `v1`은 원본 월드에서 S0~S4 전문가와 검토 측정 A-1~A-3까지의 상태다. 원본(v1) 실험의 BC·ACT 비교 기록은 [evaluation.md](docs/evaluation.md)와 [training.md](docs/training.md)에 남아 있다.
 
-[설치 및 실행](docs/run.md) · [MuJoCo Viewer](docs/viewer.md) · [기능별 문서](docs/README.md) · [성공 기준](docs/requirements.md#fr-02) · [변경 이력](docs/changelog.md)
+[설치 및 실행](docs/run.md) · [기능별 문서](docs/README.md) · [성공 기준](docs/requirements.md#fr-02)

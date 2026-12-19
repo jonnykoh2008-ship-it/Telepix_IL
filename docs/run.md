@@ -86,7 +86,34 @@ MUJOCO_GL=egl python -m pih.expert.expert --mode lying --seed 6 --video
 xdg-open build/robot/expert_lying_6.mp4
 ```
 
-## 전문가 수집 → 행동 복제 → 미사용 위치 평가
+## v2 최종 정책 재현
+
+로봇 모델 생성과 작업 점검을 마친 가상환경에서 실행한다. PyTorch 2.7.1(CPU)과 Pillow(영상 문구)가 필요하다. 2코어 CPU 기준 소요 시간을 함께 적었다.
+
+```bash
+export MUJOCO_GL=egl
+
+# 1. 저장소의 최종 가중치로 평가만 재현 (약 4분)
+python -m scripts.eval.evaluate_act_world --world v2 --checkpoint policy_v2/weights/act_v2c.pt --tag _final
+
+# 2. 처음부터 재현: 시연 수집 → 모서리 보강 → 학습 → 평가
+python -m policy_v2.collect --split val        # 검증 시연 100개 (약 3분)
+python -m policy_v2.collect --split train      # 학습 시연 400개 (약 11분)
+python -m policy_v2.corners --per-corner 10    # 모서리 위치 40곳 선택 (고정 난수, policy_v2/corner_seeds.csv)
+python -m policy_v2.collect --split corners    # 모서리 시연 80개 (약 2분)
+python -m policy_v2.train --root build/v2c --steps 1500 --batch 16 --out build/v2c/act.pt   # 약 8분
+python -m scripts.eval.evaluate_act_world --world v2 --checkpoint build/v2c/act.pt --tag _reproduced
+
+# 3. 결과 영상 (약 4분, docs/results/videos/)
+python -m policy_v2.video
+```
+
+- 수집기는 v2 월드(P2 C3)와 [params_v2.json](../pih/expert/params_v2.json)의 보정값을 쓴다. 출력 폴더가 비어 있지 않으면 멈춘다.
+- `policy_v2.train`은 `build/v2c/`에 `build/v2/train`, `build/v2/train_corners`, `build/v2/val`의 시연을 링크한 뒤, 원본 `legacy.train_act`를 실행한다. 분할 검사만 직접 지정한 위치를 받는 검사로 바꾼다.
+- 평가 결과는 `docs/results/review/v2/act/act_v2<tag>.csv`다. 같은 체크포인트는 에피소드별로 같은 결과를 낸다.
+- 가중치 해시는 [SHA256SUMS](../policy_v2/weights/SHA256SUMS)에 있다. 다시 학습한 가중치는 PyTorch와 numpy 버전에 따라 해시가 다를 수 있다.
+
+## 원본(v1) 절차: 전문가 수집 → 행동 복제 → 미사용 위치 평가
 
 기존 가상환경과 로봇 모델을 사용한다. PyTorch 2.7.1이 이미 설치되어 있으면 그대로 쓴다. 새 환경에서는 CPU용 `python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu` 또는 CUDA 12.8용 `python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128` 중 하나를 실행한다.
 
