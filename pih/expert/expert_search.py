@@ -29,6 +29,7 @@ from scipy.spatial.transform import Rotation
 from pih.expert.expert import IKError, actions, plan
 from pih.sim.peg_task import (
     CONTROL_HZ,
+    TIME_LIMIT,
     HEIGHT,
     HOLE_XY,
     RADIUS,
@@ -93,6 +94,18 @@ class Config:
     inject_mm: tuple = (0.0, 0.0)    # extra pinch-frame grasp offset (test only)
     belief_err_mm: tuple = (0.0, 0.0)  # measurement only: world (d, across-d) error the
                                      # controller does not know about (A-2 capture map)
+    # Entrance-jam recovery in S4 (two-stage plan, step 1). "retreat" keeps the
+    # original behaviour (back off 2.4 mm and descend again). "release" frees the
+    # pin axially and re-descends vertically at the same XY. "spiral" adds a small
+    # vertical-pin spiral when the re-descent stalls on the rim again. Used once.
+    recovery: str = "retreat"
+    rec_shallow_mm: float = 5.0      # only stalls shallower than this (estimated)
+    rec_pitch_mm: float = 0.75
+    rec_speed: float = 0.005         # m/s along the spiral
+    rec_radius_mm: float = 1.5
+    rec_radius_wide_mm: float = 2.0  # used only if the time budget covers it
+    rec_press_n: float = 1.0
+    rec_reserve_s: tuple = (3.0, 3.0)  # (upright, lying) time kept for re-entry -> seated
 
 
 def clamp(v, m):
@@ -201,6 +214,14 @@ class Result:
     err_d_mm: float = float("nan")
     err_perp_mm: float = float("nan")
     phase_ticks: dict = field(default_factory=dict)
+    # Recovery funnel (estimates only; truth is logged by the hook).
+    rec_stage: str = ""              # furthest stage: candidate/released/search/entry/rejoined
+    rec_end: str = ""
+    rec_t0: float = float("nan")
+    rec_seconds: float = 0.0
+    rec_spiral_ticks: int = 0
+    rec_max_lat_n: float = 0.0
+    rec_max_moment_nm: float = 0.0
 
 
 def perceived(model, data, rng, cfg, lying):
@@ -401,6 +422,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
         if not command(np.array([0, 0, -0.0005]), tilt_correction(axis_goal), phase="S1"):
             return fail("S1:timeout")
         low_z = est_now()[2][2]
+        note("s1_tick", f=F().copy(), lead=lead_vec().copy())
         if F()[2] > cfg.contact_n or low_z < HEIGHT - cfg.free_drop_mm / 1000:
             arm.events[0] = 1
             contact_z = low_z
@@ -564,6 +586,109 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
                            lead_rot=math.radians(1.5)):
                 return fail("S3:timeout")
 
+    def recover():
+        """Entrance-jam recovery: free the pin, re-touch vertically, local spiral."""
+        res.rec_t0 = arm.data.time
+        res.rec_stage = "candidate"
+        note("rec_candidate")
+        up = np.array([0, 0, 1.0])
+
+        def load():
+            f = F()
+            res.rec_max_lat_n = max(res.rec_max_lat_n, float(np.linalg.norm(f[:2])))
+            res.rec_max_moment_nm = max(res.rec_max_moment_nm, float(np.linalg.norm(f[3:5])))
+            return f
+
+        # 2. Release the constraint: drop the accumulated target, back off axially.
+        pm, Rm = arm.measured()
+        tgt["p"], tgt["R"] = pm.copy(), Rm.copy()
+        for _ in range(40):
+            if not command(np.array([0, 0, 0.0002]), phase="S4", lead=0.0006):
+                return "timeout"
+            f = load()
+            if est_now()[0][2] > HEIGHT + 0.0005 and np.linalg.norm(f[:2]) < 2.0 \
+                    and np.linalg.norm(f[3:5]) < 0.3 * cfg.jam_nm:
+                break
+        else:
+            return "stuck"
+        res.rec_stage = "released"
+        note("rec_released")
+        # 3. Re-touch with the pin held vertical, slowly, at the same XY.
+        prev, stall = None, 0
+        for _ in range(40):
+            if not command(np.array([0, 0, -0.0003]), tilt_correction(up, 0.5), phase="S4", lead=0.0008):
+                return "timeout"
+            load()
+            z = est_now()[0][2]
+            if z < HEIGHT - 0.0015:
+                return "entered"
+            stall = stall + 1 if prev is not None and abs(prev - z) < 0.0001 and F()[2] > cfg.contact_n else 0
+            prev = z
+            if stall >= 2:
+                break
+        else:
+            return "no_contact"
+        if cfg.recovery != "spiral":
+            return "rejam"
+        # 4. Local spiral around the measured pinch XY, pin vertical, light press.
+        z_touch = est_now()[0][2]
+        centre = arm.measured()[0][:2].copy()
+        a0 = math.atan2(d2[1], d2[0])
+        b = cfg.rec_pitch_mm / 1000 / (2 * math.pi)
+        theta = 0.0
+        budget = TIME_LIMIT - arm.data.time - cfg.rec_reserve_s[int(lying)]
+        t_s = arm.data.time
+        # Widen to 2 mm only when the remaining time covers its path (pi r^2 / pitch).
+        t_wide = math.pi * (cfg.rec_radius_wide_mm / 1000) ** 2 / (cfg.rec_pitch_mm / 1000) / cfg.rec_speed
+        rmax = cfg.rec_radius_wide_mm if budget >= t_wide else cfg.rec_radius_mm
+        res.rec_stage = "search"
+        note("rec_search", centre=centre, z_touch=z_touch, budget=budget, rmax=rmax)
+        retries = 0
+        while True:
+            if arm.data.time - t_s > budget:
+                return "budget"
+            if np.linalg.norm(lead_vec()[:2]) < 0.0004:
+                theta += cfg.rec_speed * DT / max(b * theta, 0.0003)
+            r = b * theta
+            if r * 1000 > rmax:
+                return "radius"
+            goal = centre + r * np.array([math.cos(a0 + theta), math.sin(a0 + theta)])
+            f = load()
+            heavy = np.linalg.norm(f[:2]) > 10.0 or np.linalg.norm(f[3:5]) > cfg.jam_nm
+            unloaded = F()[2] < 0.5 * cfg.rec_press_n
+            dz = 0.0002 if heavy else (-0.0002 if unloaded else press(cfg.rec_press_n))
+            if not command(np.r_[goal - tgt["p"][:2], dz], phase="S4", lead=0.0006):
+                return "timeout"
+            res.rec_spiral_ticks += 1
+            note("rec_tick", goal=goal.copy(), meas=arm.measured()[0][:2].copy())
+            drop = z_touch - est_now()[0][2]
+            # Entry: depth grows while the reaction falls (or a clear drop).
+            if not (drop > 0.0008 or (drop > 0.0002 and F()[2] < 0.5 * cfg.rec_press_n)):
+                continue
+            # 5. Entry candidate: stop XY and descend slowly.
+            res.rec_stage = "entry"
+            note("rec_entry")
+            prev, stall = None, 0
+            for _ in range(25):
+                if not command(np.array([0, 0, -0.0003]), tilt_correction(up, 0.5), phase="S4", lead=0.0008):
+                    return "timeout"
+                load()
+                z = est_now()[0][2]
+                if z < z_touch - 0.0025:
+                    return "entered"
+                stall = stall + 1 if prev is not None and abs(prev - z) < 0.0001 and F()[2] > cfg.contact_n else 0
+                prev = z
+                if stall >= 2:
+                    break
+            retries += 1
+            if retries > 2:
+                return "rejam"
+            # Re-stalled: unload and continue the remaining spiral.
+            for _ in range(3):
+                if not command(np.array([0, 0, 0.0002]), phase="S4", lead=0.0006):
+                    return "timeout"
+            res.rec_stage = "search"
+
     # S4: descend at 25 mm/s, comply in XY and tilt. A stall near the bottom
     # ends the insertion; a stall higher up is a jam and re-runs S3.
     if cfg.use_tilt and cfg.use_realign:
@@ -573,6 +698,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
     stall = 0
     prev = None
     rejam = 0
+    rec_used = False
     for _ in range(60):
         f = F()
         dxy = clamp(0.000012 * f[:2], 0.0001)
@@ -586,6 +712,20 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
         if stall >= 2:
             if z < 0.003:
                 break
+            note("s4_stall", z=z, t=arm.data.time)
+            if cfg.recovery != "retreat" and not rec_used and HEIGHT - z < cfg.rec_shallow_mm / 1000:
+                rec_used = True
+                r = recover()
+                res.rec_end = r
+                res.rec_seconds = arm.data.time - res.rec_t0
+                note("rec_end", result=r)
+                if r == "timeout":
+                    return fail("S4:timeout")
+                if r != "entered":
+                    return fail("R:" + r)
+                res.rec_stage = "rejoined"
+                stall, prev = 0, None
+                continue
             if rejam >= 2 or not (cfg.use_tilt and cfg.use_realign):
                 return fail("S4:jam")
             rejam += 1
@@ -598,6 +738,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
             prev = None
     else:
         return fail("S4:depth")
+    note("s4_bottom", t=arm.data.time)
     # Finish. The two grasps behave differently at the bottom (E1, 80 runs
     # each), so each keeps the variant that measured best:
     # upright  rigid in the hand, accurate nominal height. Clear the soft
