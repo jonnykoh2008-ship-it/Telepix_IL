@@ -56,11 +56,17 @@ def job(args):
     seed, pose, mode, kind, param = args
     off = param if kind == "socket" else (0.0, 0.0)
     model = _model_with_socket(off)
+    style = "drag"
+    chord = False
+    if mode in ("peck", "hybrid"):
+        mode, style = "spiral", mode
+    if mode == "chord":
+        mode, chord = "retreat", True
     if kind == "grid":
-        cfg = es.Config(perception_mm=0.0, perception_deg=0.0, belief_err_mm=tuple(param), recovery=mode)
+        cfg = es.Config(perception_mm=0.0, perception_deg=0.0, belief_err_mm=tuple(param), recovery=mode, rec_style=style, chord_lying=chord)
     else:
-        cfg = es.Config(recovery=mode)
-    info = dict(seed=seed, pose=pose, mode=mode, kind=kind, param=list(param), stalls=[],
+        cfg = es.Config(recovery=mode, rec_style=style, chord_lying=chord)
+    info = dict(seed=seed, pose=pose, mode="chord" if chord else (mode if style == "drag" else style), kind=kind, param=list(param), stalls=[],
                 s1_f=[], s1_lead=[], track=[])
     st = {}
 
@@ -126,6 +132,23 @@ def jobs_for(part):
         offs = [(s * a, 0.0) for a in (1.0, 2.0) for s in (1, -1)] + [(0.0, s * a) for a in (1.0, 2.0) for s in (1, -1)]
         return [(seed, pose, m, "socket", o) for seed in C.VAL[:5] for pose in ("upright", "lying")
                 for o in offs for m in MODES]
+    if part == "v2grid":
+        return [(12, "lying", m, "grid", (float(d), float(p)))
+                for d in (-2, -1, 0, 1, 2) for p in (1, 2, 3, 4) for m in ("spiral", "peck")]
+    if part == "v2socket":
+        offs = [(s * a, 0.0) for a in (1.0, 2.0) for s in (1, -1)] + [(0.0, s * a) for a in (1.0, 2.0) for s in (1, -1)]
+        return [(seed, "lying", m, "socket", o) for seed in C.VAL[:10] for o in offs for m in ("retreat", "spiral", "peck")]
+    if part == "v3":
+        offs = [(s * a, 0.0) for a in (1.0, 2.0) for s in (1, -1)] + [(0.0, s * a) for a in (1.0, 2.0) for s in (1, -1)]
+        return ([(seed, "lying", "hybrid", "socket", o) for seed in C.VAL[:10] for o in offs] +
+                [(12, "lying", "hybrid", "grid", (float(d), float(p))) for d in (-2, -1, 0, 1, 2) for p in (1, 2, 3, 4)])
+    if part == "retilt":
+        offs = [(s * a, 0.0) for a in (1.0, 2.0) for s in (1, -1)] + [(0.0, s * a) for a in (1.0, 2.0) for s in (1, -1)]
+        return ([(seed, "lying", m, "socket", o) for seed in C.VAL[:10] for o in offs for m in ("retilt", "chord")] +
+                [(12, "lying", m, "grid", (float(d), float(p))) for d in (-2, -1, 0, 1, 2) for p in (1, 2, 3, 4)
+                 for m in ("retilt", "chord")])
+    if part == "nominal_lying":
+        return [(seed, "lying", m, "nominal", (0.0, 0.0)) for seed in C.VAL for m in ("retilt", "chord")]
     if part == "nominal":
         return [(seed, pose, m, "nominal", (0.0, 0.0)) for seed in C.VAL for pose in ("upright", "lying")
                 for m in ("retreat", "spiral")]
@@ -134,7 +157,7 @@ def jobs_for(part):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("part", choices=("smoke", "grid", "socket", "nominal"))
+    ap.add_argument("part", choices=("smoke", "grid", "socket", "nominal", "v2grid", "v2socket", "v3", "retilt", "nominal_lying"))
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     t0 = time.time()

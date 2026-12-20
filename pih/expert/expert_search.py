@@ -105,7 +105,11 @@ class Config:
     rec_radius_mm: float = 1.5
     rec_radius_wide_mm: float = 2.0  # used only if the time budget covers it
     rec_press_n: float = 1.0
-    rec_reserve_s: tuple = (3.0, 3.0)  # (upright, lying) time kept for re-entry -> seated
+    rec_reserve_s: tuple = (2.0, 2.0)  # (upright, lying) time kept for re-entry -> seated
+    rec_style: str = "drag"        # "drag": slide on the rim; "peck": lift, move, touch per spiral point;
+                                   # "hybrid": drag first, then peck with the remaining budget
+    rec_peck_mm: float = 0.7       # spacing of the peck points along and across the spiral
+    chord_lying: bool = False       # also measure the across-d error (chord) for lying grasps
 
 
 def clamp(v, m):
@@ -474,11 +478,11 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
         lat = f[:2] @ d2
         return clamp(0.00003 * (f[:2] - lat * d2), 0.0002)
 
-    def realign():
+    def realign(force_chord=False):
         rate = math.radians(0.8)
         sat = 0
         start = arm.measured()[0].copy()
-        if not lying and cfg.chord:
+        if (not lying or cfg.chord_lying or force_chord) and cfg.chord:
             # Rigid upright grasp keeps the planner's error across d (pads
             # centre it along d). With friction 1.0 nothing corrects it
             # passively, and along the wall it changes depth by only
@@ -613,6 +617,8 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
             return "stuck"
         res.rec_stage = "released"
         note("rec_released")
+        if cfg.recovery == "retilt":
+            return retilt()
         # 3. Re-touch with the pin held vertical, slowly, at the same XY.
         prev, stall = None, 0
         for _ in range(40):
@@ -633,6 +639,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
         # 4. Local spiral around the measured pinch XY, pin vertical, light press.
         z_touch = est_now()[0][2]
         centre = arm.measured()[0][:2].copy()
+        note("rec_touch", f=F().copy())
         a0 = math.atan2(d2[1], d2[0])
         b = cfg.rec_pitch_mm / 1000 / (2 * math.pi)
         theta = 0.0
@@ -643,6 +650,8 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
         rmax = cfg.rec_radius_wide_mm if budget >= t_wide else cfg.rec_radius_mm
         res.rec_stage = "search"
         note("rec_search", centre=centre, z_touch=z_touch, budget=budget, rmax=rmax)
+        if cfg.rec_style == "peck":
+            return peck(centre, z_touch, a0, rmax, t_s, budget, up)
         retries = 0
         while True:
             if arm.data.time - t_s > budget:
@@ -651,6 +660,11 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
                 theta += cfg.rec_speed * DT / max(b * theta, 0.0003)
             r = b * theta
             if r * 1000 > rmax:
+                if cfg.rec_style == "hybrid":
+                    for _ in range(3):
+                        if not command(np.array([0, 0, 0.0002]), phase="S4", lead=0.0006):
+                            return "timeout"
+                    return peck(centre, z_touch, a0, rmax, t_s, budget, up)
                 return "radius"
             goal = centre + r * np.array([math.cos(a0 + theta), math.sin(a0 + theta)])
             f = load()
@@ -688,6 +702,92 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
                 if not command(np.array([0, 0, 0.0002]), phase="S4", lead=0.0006):
                     return "timeout"
             res.rec_stage = "search"
+
+    def retilt():
+        """Back to the default contact motion: tilt (S0), touch (S1), chord + right (S3)."""
+        res.rec_stage = "search"
+        note("rec_search", centre=arm.measured()[0][:2].copy(), z_touch=est_now()[0][2], budget=0.0, rmax=0.0)
+        pm, Rm = arm.measured()
+        pg, Rg = target_for(tip_goal, axis_goal, pm, Rm)
+        if not move_to(pg, Rg, 14, "S0"):
+            return "timeout"
+        for _ in range(25):
+            mark("S0")
+            arm.pose(pg, Rg, grip)
+            if np.linalg.norm(arm.measured()[0] - pg) < 0.0002 and np.linalg.norm(arm.data.qvel[:6]) < 0.01:
+                break
+        if arm.done:
+            return "timeout"
+        tgt["p"], tgt["R"] = arm.measured()[0].copy(), arm.measured()[1].copy()
+        for _ in range(40):
+            if not command(np.array([0, 0, -0.0005]), tilt_correction(axis_goal), phase="S1"):
+                return "timeout"
+            if F()[2] > cfg.contact_n or est_now()[2][2] < HEIGHT - cfg.free_drop_mm / 1000:
+                break
+        else:
+            return "no_contact"
+        tgt["p"] = arm.measured()[0] + np.array([0, 0, -0.0002])
+        r = realign(force_chord=True)
+        if r == "timeout":
+            return "timeout"
+        if r == "nowall":
+            return "nowall"
+        res.rec_stage = "entry"
+        note("rec_entry")
+        return "entered"
+
+    def peck(centre, z_touch, a0, rmax, t_s, budget, up):
+        """Spiral-ordered touch probing: no sliding on the rim, so no in-hand drag."""
+        s = cfg.rec_peck_mm / 1000
+        b = s / (2 * math.pi)
+        pts, theta = [], 2 * math.pi * 0.5
+        while b * theta <= rmax / 1000 + 1e-9:
+            r = b * theta
+            pts.append(centre + r * np.array([math.cos(a0 + theta), math.sin(a0 + theta)]))
+            theta += s / max(r, s)
+        for goal in pts:
+            if arm.data.time - t_s > budget:
+                return "budget"
+            # lift just off the rim
+            for _ in range(4):
+                if est_now()[0][2] > z_touch + 0.0003:
+                    break
+                if not command(np.array([0, 0, 0.0003]), tilt_correction(up, 0.5), phase="S4", lead=0.0008):
+                    return "timeout"
+            # move in the air, <= 0.3 mm per tick
+            for _ in range(8):
+                dxy = goal - tgt["p"][:2]
+                n = np.linalg.norm(dxy)
+                if n < 1e-5:
+                    break
+                step = dxy if n <= 0.0005 else dxy / n * 0.0005
+                if not command(np.r_[step, 0.0], tilt_correction(up, 0.5), phase="S4", lead=0.0008):
+                    return "timeout"
+                res.rec_spiral_ticks += 1
+            note("rec_tick", goal=goal.copy(), meas=arm.measured()[0][:2].copy())
+            # touch down
+            prev, stall = None, 0
+            for _ in range(10):
+                if not command(np.array([0, 0, -0.0003]), tilt_correction(up, 0.5), phase="S4", lead=0.0008):
+                    return "timeout"
+                z = est_now()[0][2]
+                f = F()
+                res.rec_max_lat_n = max(res.rec_max_lat_n, float(np.linalg.norm(f[:2])))
+                res.rec_max_moment_nm = max(res.rec_max_moment_nm, float(np.linalg.norm(f[3:5])))
+                if z < z_touch - 0.0008:
+                    res.rec_stage = "entry"
+                    note("rec_entry")
+                    for _ in range(25):
+                        if not command(np.array([0, 0, -0.0003]), tilt_correction(up, 0.5), phase="S4", lead=0.0008):
+                            return "timeout"
+                        if est_now()[0][2] < z_touch - 0.0025:
+                            return "entered"
+                    return "rejam"
+                stall = stall + 1 if prev is not None and abs(prev - z) < 0.0001 and f[2] > cfg.contact_n else 0
+                prev = z
+                if stall >= 2:
+                    break
+        return "radius"
 
     # S4: descend at 25 mm/s, comply in XY and tilt. A stall near the bottom
     # ends the insertion; a stall higher up is a jam and re-runs S3.
