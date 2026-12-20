@@ -178,6 +178,7 @@ class Arm:
     def _execute(self, q, grip, p, R):
         pm, Rm = self.measured()
         action = np.r_[p - pm, rotvec(R @ Rm.T), grip]
+        self.cmd = np.r_[q, grip]       # joint-target command applied over this tick
         if self.observe is not None:
             self.observe(self, action)
         self.events[:] = 0
@@ -248,7 +249,11 @@ def closing_dir(data):
     return c / np.linalg.norm(c)
 
 
-def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
+def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None, free=None, stop_after_free=False):
+    """One episode. ``free(arm)`` replaces the planned pickup/transfer (e.g. a
+    learned free-space policy driving ``arm.joints``); it returns a failure
+    string or None. The contact phases then start from whatever state it left.
+    ``stop_after_free`` ends the episode at the hand-off (free-space demos)."""
     data = reset(model, seed, mode=mode)
     lying = mode == "lying"
     pose = "lying" if lying else "upright"
@@ -256,6 +261,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
     score = Score()
     est = WrenchEstimator(model, noise=cfg.force_noise, rng=rng)
     arm = Arm(model, data, score, est, observe)
+    arm.sub = ""                     # recovery sub-stage label for logging
     res = Result(seed, pose, "failed", "", 0, 0, 0, 0)
     counts = {}
 
@@ -305,13 +311,24 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
             res.err_perp_mm = float(e @ np.array([-dvec[1], dvec[0]]))
         return res
 
-    # ---- Pickup and transfer: joint-space plan from a noisy pin estimate.
-    seen, off = perceived(model, data, rng, cfg, lying)
-    res.perceive_dx_mm, res.perceive_dy_mm = off
-    try:
-        stages = plan(model, seen)
-    except IKError as exc:
-        return fail(f"plan:{exc}")
+    # ---- Pickup and transfer: joint-space plan from a noisy pin estimate,
+    # or an external free-space policy.
+    if free is not None:
+        r = free(arm)
+        if r:
+            return fail(r)
+        if arm.done:
+            return fail("A:timeout")
+        if not arm.last.grasped:
+            return fail("A:lost_grip")
+        stages = []
+    else:
+        seen, off = perceived(model, data, rng, cfg, lying)
+        res.perceive_dx_mm, res.perceive_dy_mm = off
+        try:
+            stages = plan(model, seen)
+        except IKError as exc:
+            return fail(f"plan:{exc}")
     for st in stages:
         ticks = SPEED[pose].get(st.name, st.ticks)
         st = type(st)(st.name, st.xyz, st.joints, st.grip, ticks)
@@ -337,6 +354,11 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
         e = (cfg.belief_err_mm[0] * d + cfg.belief_err_mm[1] * u3) / 1000
         tip_local = tip_local - R.T @ e
     note("transfer_end", d=d)
+    if stop_after_free:
+        res.outcome = "handoff"
+        res.seconds = data.time
+        res.phase_ticks = counts
+        return res
 
     def target_for(tip_goal, axis_goal, p, R):
         """Pinch pose that puts the estimated pin at (tip_goal, axis_goal)."""
@@ -383,6 +405,8 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
     # instead of piling up force. The policy action is target - measured.
     est.value[:] = 0
     tare = est.raw(data).copy()
+    arm.tare = tare.copy()
+    note("tare", tare=tare)
     tgt = {"p": arm.measured()[0], "R": arm.measured()[1]}
 
     def F():
@@ -604,6 +628,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
             return f
 
         # 2. Release the constraint: drop the accumulated target, back off axially.
+        arm.sub = "release"
         pm, Rm = arm.measured()
         tgt["p"], tgt["R"] = pm.copy(), Rm.copy()
         for _ in range(40):
@@ -620,6 +645,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
         if cfg.recovery == "retilt":
             return retilt()
         # 3. Re-touch with the pin held vertical, slowly, at the same XY.
+        arm.sub = "retouch"
         prev, stall = None, 0
         for _ in range(40):
             if not command(np.array([0, 0, -0.0003]), tilt_correction(up, 0.5), phase="S4", lead=0.0008):
@@ -649,6 +675,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
         t_wide = math.pi * (cfg.rec_radius_wide_mm / 1000) ** 2 / (cfg.rec_pitch_mm / 1000) / cfg.rec_speed
         rmax = cfg.rec_radius_wide_mm if budget >= t_wide else cfg.rec_radius_mm
         res.rec_stage = "search"
+        arm.sub = "drag"
         note("rec_search", centre=centre, z_touch=z_touch, budget=budget, rmax=rmax)
         if cfg.rec_style == "peck":
             return peck(centre, z_touch, a0, rmax, t_s, budget, up)
@@ -680,6 +707,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
             if not (drop > 0.0008 or (drop > 0.0002 and F()[2] < 0.5 * cfg.rec_press_n)):
                 continue
             # 5. Entry candidate: stop XY and descend slowly.
+            arm.sub = "entry"
             res.rec_stage = "entry"
             note("rec_entry")
             prev, stall = None, 0
@@ -698,6 +726,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
             if retries > 2:
                 return "rejam"
             # Re-stalled: unload and continue the remaining spiral.
+            arm.sub = "drag"
             for _ in range(3):
                 if not command(np.array([0, 0, 0.0002]), phase="S4", lead=0.0006):
                     return "timeout"
@@ -738,6 +767,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
 
     def peck(centre, z_touch, a0, rmax, t_s, budget, up):
         """Spiral-ordered touch probing: no sliding on the rim, so no in-hand drag."""
+        arm.sub = "peck"
         s = cfg.rec_peck_mm / 1000
         b = s / (2 * math.pi)
         pts, theta = [], 2 * math.pi * 0.5
@@ -775,6 +805,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
                 res.rec_max_lat_n = max(res.rec_max_lat_n, float(np.linalg.norm(f[:2])))
                 res.rec_max_moment_nm = max(res.rec_max_moment_nm, float(np.linalg.norm(f[3:5])))
                 if z < z_touch - 0.0008:
+                    arm.sub = "entry"
                     res.rec_stage = "entry"
                     note("rec_entry")
                     for _ in range(25):
@@ -817,6 +848,7 @@ def run(model, seed, observe=None, *, mode, cfg=Config(), hook=None):
                 rec_used = True
                 r = recover()
                 res.rec_end = r
+                arm.sub = ""
                 res.rec_seconds = arm.data.time - res.rec_t0
                 note("rec_end", result=r)
                 if r == "timeout":
