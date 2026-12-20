@@ -48,6 +48,8 @@ MUJOCO_GL=egl python -m scripts.eval.evaluate_act_world --world v2 \
 | `tests` | 환경·로봇·작업·전문가 점검 |
 | `legacy` | 원본 작업의 학습·평가 코드. ACT 학습은 `legacy.train_act`를 그대로 사용 |
 
+**확장 실험(2단계 정책):** 집어 옮기는 정책과 꽂는 정책을 나누고, 꽂는 정책이 걸림 복구까지 배우게 했다. 기본 검증은 91/100이다. 소켓을 2 mm 옮긴 조건에서는 30/40으로, 같은 조건의 최종 모델(9/40)보다 높았다([리포트 9절](docs/report.md#9-확장-실험-걸림-복구를-배우는-2단계-정책), [상세](docs/two_stage.md)).
+
 **브랜치:** `main`이 최신 작업이며 이 결과의 기준이다. `v2`는 `main`과 같은 내용을 따라간다. `original`은 원본 제출 상태다. `v1`은 원본 월드에서 S0~S4 전문가와 검토 측정 A-1~A-3까지의 상태다. 원본(v1) 실험의 BC·ACT 비교 기록은 [evaluation.md](docs/evaluation.md)와 [training.md](docs/training.md)에 남아 있다.
 
 [설치 및 실행](docs/run.md) · [기능별 문서](docs/README.md) · [성공 기준](docs/requirements.md#fr-02)

@@ -38,6 +38,8 @@ MUJOCO_GL=egl python -m scripts.eval.evaluate_act_world --world v2 \
 
 결과는 `docs/results/review/v2/act/act_v2_final.csv`와 같아야 한다. 열 `predicted_ticks`는 정책이 첫 프레임으로 고른 궤적 길이(218 기립, 289 수평)이며, 최종 ACT는 100회 모두 맞게 골랐다.
 
+2단계 정책의 평가(기본 검증 91/100, 소켓 ±2 mm 이동 30/40, 같은 조건의 최종 ACT 9/40)는 [two_stage.md](two_stage.md#3단계-b-학습과-평가-1차)에 있다.
+
 ## 원본 작업(v1) 기록
 
 아래 결과는 모두 v1 월드, **기존 판정(중심 오차 0.5 mm 포함), 제한 시간 12초**, 학습 시드 42 한 번의 기록이다. 경량 ACT 선정 근거인 BC 최고 72%, ACT 94%가 여기에 있다. BC는 v2에서 다시 평가하지 않았으므로 v2 결과와 같은 조건으로 비교하지 않는다. 원본 ACT의 94/100 기록은 같은 가중치를 현재 환경에서 다시 돌리면 97/100이다(numpy 버전 차이로 추정, [리포트 7.5절](report.md#75-v2의-최종-결과-v1과-비교)).

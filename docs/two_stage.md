@@ -2,7 +2,26 @@
 
 [문서 인덱스](README.md) · [검토 요청서](plans/two_stage_act_review_request.md) · [탐색 시나리오](search_scenario.md)
 
-작업 지시서의 순서대로 진행한다. 1단계에서는 전문가가 나선 복구를 해낼 수 있는지 검증한다. 2단계에서는 시연을 수집하고, 3단계에서는 A(자유 공간)·B(접촉) ACT를 학습한다. 각 단계는 통과 여부를 보고하고 승인을 받은 뒤 진행한다.
+목적은 핀이 구멍 입구에 걸렸을 때 빠져나와 다시 꽂는 복구 동작까지 학습하는 것이다. 최종 ACT는 소켓 위치를 궤적으로 외우고 정해진 시각에 손을 펴서, 걸림에서 복구하지 못한다. 결과 요약은 [리포트 9절](report.md#9-확장-실험-걸림-복구를-배우는-2단계-정책)에 있다.
+
+### 용어
+
+| 용어 | 뜻 |
+|---|---|
+| 2단계 정책 | 한 에피소드를 두 정책이 나눠 맡는 구조. A가 끝나면 B가 그 상태 그대로 이어받는다 |
+| A (옮기기 정책) | 핀을 집어 들고 구멍 위까지 옮기는 정책. 매번 거의 같은 동작이라 최종 ACT와 같은 구조로 학습한다 |
+| B (꽂기 정책) | 구멍에 대고, 꽂고, 걸리면 복구하고, 손을 펴는 정책. 시간 정보 없이 외력과 손끝 움직임으로 판단한다 |
+| 전문가 | 시연을 만드는 탐색 제어기 S0~S4([expert_search.py](../pih/expert/expert_search.py)) |
+| 걸림 | 꽂는 중(S4) 깊이 5 mm 전에 하강이 멈춘 상태 |
+| 소켓 이동 | 실제 소켓만 1~2 mm 옮기고 전문가·정책에는 알리지 않는 시험. 일부러 걸림을 만드는 방법 |
+
+작업 지시서의 순서대로 진행했다.
+
+1. 전문가가 걸림에서 복구할 수 있는지 검증
+2. 시연 수집
+3. A·B 학습과 평가
+
+각 단계는 결과를 보고하고 승인을 받은 뒤 다음으로 넘어갔다.
 
 ## 1단계: 전문가 입구 걸림 나선 복구 검증
 
@@ -134,6 +153,8 @@ S1 접촉 전 구간에서 측정했다(검증 50곳, 동작 ①).
 
 ### 다음 단계 제안
 
+> 이후 결정: 사용자와 논의해 이 제안 대신 나선을 수정해 보기로 했다. 아래 보완 측정에서 결합 방식(문지르기 → 찍기)이 30초 제한으로 양쪽 방향을 풀어, 이 방식과 30초 제한으로 2단계에 넘어갔다. 아래 두 항목은 당시 제안으로만 남긴다.
+
 1. **권장:** 지시서의 미통과 경로를 따라, B를 나선 없이 학습하도록 2단계(수집 준비)로 넘어간다. 나선 복구 코드는 기본값 꺼짐으로 남겨 두고, 소켓 오차 평가에서 "B + 규칙 기반 나선" 비교군으로만 쓴다.
 2. **대안:** 나선을 한 번 더 개선한 뒤 다시 측정한다(약 30분). 개선 항목은 예비 시간 축소(3초 → 2초, 측정된 바닥 이후 시간 최대 1.4초 근거), 시작 방향 교대 또는 소켓 오차 추정 방향으로 시작, 수평 핀 손 안 밀림 보정이다.
 
@@ -208,3 +229,25 @@ S1 접촉 전 구간에서 측정했다(검증 50곳, 동작 ①).
 - **기본 조건의 열세:** 수평 41/50으로 최종 ACT(47/50)보다 낮다. A의 수평 인계가 원인으로 보인다. 같은 A 뒤에 전문가 B를 붙여도 40/50이었다.
 
 원자료: [results/two_stage/step3/](results/two_stage/step3/)
+
+## 재현
+
+모든 명령은 2코어 기준이고 `MUJOCO_GL=egl`을 붙인다. 시연과 가중치는 `build/two_stage/`(Git 제외)에 생긴다.
+
+```bash
+# 1단계: 전문가 복구 비교
+python -m scripts.measure.two_stage.recovery_s1 v2socket          # 약 16분
+# 2단계: A 시연 → A 학습 → B 시연(A 실행 후 전문가)
+python -m scripts.two_stage.collect A --split train               # 약 11분
+python -m scripts.two_stage.collect A --split val                 # 약 2분
+python -m scripts.two_stage.train_a --root build/two_stage/A --steps 1500 --batch 16 --out build/two_stage/A/act.pt
+python -m scripts.two_stage.collect B --split val   --a build/two_stage/A/act.pt   # 약 5분
+python -m scripts.two_stage.collect B --split train --a build/two_stage/A/act.pt   # 약 74분
+python -m scripts.two_stage.summarize_b build/two_stage/B/train
+# 3단계: B 학습과 평가
+python -m scripts.two_stage.b_policy train --steps 3000
+python -m scripts.two_stage.b_policy eval                                          # 기본 검증 100회, 약 8분
+python -m scripts.two_stage.b_policy eval --limit 10 --socket "2,0;-2,0" --csv docs/results/two_stage/step3/eval_socket_x2.csv
+```
+
+이 실험의 가중치 SHA-256 앞자리는 A `fa0a52fd850b815c`, B `633363688a19ad17`이다.
