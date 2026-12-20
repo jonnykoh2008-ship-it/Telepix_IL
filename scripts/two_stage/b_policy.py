@@ -1,7 +1,7 @@
 """B: contact ACT trained on the expert's contact phase after A's hand-off.
 
     python -m scripts.two_stage.b_policy train --out build/two_stage/B/act_b.pt
-    MUJOCO_GL=egl python -m scripts.two_stage.b_policy eval --b build/two_stage/B/act_b.pt --a build/two_stage/A/act.pt
+    MUJOCO_GL=egl python -m scripts.two_stage.b_policy eval     # repo weights policy_v2/weights/two_stage_{A,B}.pt
 
 Inputs (all available on the real cell): joint state, measured pinch pose
 relative to the hand-off, the motor-effort wrench estimate relative to its
@@ -305,8 +305,8 @@ def main():
     ap.add_argument("--steps", type=int, default=3000)
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--a", default="build/two_stage/A/act.pt")
-    ap.add_argument("--b", default="build/two_stage/B/act_b.pt")
+    ap.add_argument("--a", default="policy_v2/weights/two_stage_A.pt")
+    ap.add_argument("--b", default="policy_v2/weights/two_stage_B.pt")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--socket", type=lambda s: [tuple(float(v) for v in o.split(",")) for o in s.split(";")], default=None)
     ap.add_argument("--csv", default="docs/results/two_stage/step3/eval_val.csv")

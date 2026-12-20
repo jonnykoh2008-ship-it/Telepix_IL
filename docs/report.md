@@ -477,6 +477,7 @@ F/T 센서 없이 동작하는 삽입 제어기다([expert_search.py](../pih/exp
 - **소켓 위치가 어긋났을 때 강하다.** 최종 ACT는 소켓을 2 mm 옮기면 누운 핀을 한 번도 꽂지 못했다. 2단계 정책은 절반을 꽂았다. 그 10건 중 9건이 15~27초에 끝나, 걸린 뒤 복구 동작을 실행한 것으로 보인다. 실제 동작은 아직 분석하지 않았다.
 - **기본 조건의 수평은 더 약하다.** 원인은 꽂기 정책이 아니라 옮기기 정책으로 보인다. 같은 A 뒤에 전문가를 붙여도 수평은 40/50이었다.
 - **비교 조건의 차이:** 최종 ACT의 소켓 이동 결과는 이 실험용 실행기로 측정했다. 소켓을 옮기지 않으면 같은 10곳에서 공식 평가와 20건 중 18건이 일치했다.
+- **영상과 가중치:** [two_stage.mp4](results/videos/two_stage.mp4)는 같은 위치에서 소켓을 옮겼을 때 기존 ACT가 실패하고 2단계 정책이 복구해 성공하는 장면이다. 가중치는 `policy_v2/weights/two_stage_A.pt`, `two_stage_B.pt`로 저장소에 포함했다.
 - **평가하지 않은 것:** 시험 위치 평가, 여러 번 학습해 본 편차, ±y 방향과 1 mm 이동 평가, 그리퍼 안전 규칙(안착 높이·저속일 때만 열기)은 하지 않았다.
 
 ## 10. 한계와 Sim-to-Real 고려 사항
@@ -514,7 +515,7 @@ MUJOCO_GL=egl python -m scripts.eval.evaluate_act_world --world v2 \
 - 가중치: [policy_v2/weights/act_v2c.pt](../policy_v2/weights/act_v2c.pt). SHA-256은 `083c08fb8064b64a626480a578df796d30c60e2cc85b71c6cd33976a9d93f8f3`이며, 다른 가중치의 해시는 [SHA256SUMS](../policy_v2/weights/SHA256SUMS)에 있다.
 - 결과 영상은 `MUJOCO_GL=egl python -m policy_v2.video`로 다시 만든다. 최종 가중치와 비교용 보강 전 가중치(`act_v2_before_corners.pt`)를 쓴다.
 
-2단계 정책(9절)의 수집·학습·평가 명령은 [two_stage.md](two_stage.md#재현)에 있다. 해당 가중치는 Git에 포함하지 않았다.
+2단계 정책(9절)은 저장소에 포함된 가중치로 평가만 재현할 수 있다(약 20분). 처음부터 재현하는 명령과 함께 [two_stage.md](two_stage.md#재현)에 있다.
 
 제출 준비 항목은 [submission.md](submission.md)에서 관리한다.
 

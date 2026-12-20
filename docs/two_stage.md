@@ -232,7 +232,22 @@ S1 접촉 전 구간에서 측정했다(검증 50곳, 동작 ①).
 
 ## 재현
 
-모든 명령은 2코어 기준이고 `MUJOCO_GL=egl`을 붙인다. 시연과 가중치는 `build/two_stage/`(Git 제외)에 생긴다.
+모든 명령은 2코어 기준이고 `MUJOCO_GL=egl`을 붙인다.
+
+### 평가만 재현 (약 20분)
+
+저장소에 포함된 가중치를 쓴다. 옮기기 정책은 `policy_v2/weights/two_stage_A.pt`, 꽂기 정책은 `two_stage_B.pt`이고, 해시는 [SHA256SUMS](../policy_v2/weights/SHA256SUMS)에 있다.
+
+```bash
+python -m scripts.two_stage.b_policy eval                                            # 기본 검증 100회, 약 8분 → 91/100
+python -m scripts.two_stage.b_policy eval --limit 10 --socket "2,0;-2,0" --csv docs/results/two_stage/step3/eval_socket_x2.csv   # 약 5분 → 30/40
+python -m scripts.two_stage.eval_final_act                                           # 같은 조건의 최종 ACT, 약 5분 → 9/40
+python -m scripts.two_stage.video                                                    # 영상 3개와 two_stage.mp4, 약 6분
+```
+
+### 처음부터 재현 (약 2시간)
+
+시연과 새 가중치는 `build/two_stage/`(Git 제외)에 생긴다. 대부분의 시간은 꽂기 정책 시연 1,080개 수집(약 74분)에 든다. 수집과 평가는 코어 수에 거의 비례해 빨라진다.
 
 ```bash
 # 1단계: 전문가 복구 비교
@@ -246,8 +261,13 @@ python -m scripts.two_stage.collect B --split train --a build/two_stage/A/act.pt
 python -m scripts.two_stage.summarize_b build/two_stage/B/train
 # 3단계: B 학습과 평가
 python -m scripts.two_stage.b_policy train --steps 3000
-python -m scripts.two_stage.b_policy eval                                          # 기본 검증 100회, 약 8분
-python -m scripts.two_stage.b_policy eval --limit 10 --socket "2,0;-2,0" --csv docs/results/two_stage/step3/eval_socket_x2.csv
+python -m scripts.two_stage.b_policy eval --a build/two_stage/A/act.pt --b build/two_stage/B/act_b.pt
 ```
 
-이 실험의 가중치 SHA-256 앞자리는 A `fa0a52fd850b815c`, B `633363688a19ad17`이다.
+### 영상
+
+[two_stage.mp4](results/videos/two_stage.mp4)는 세 장면으로 되어 있다. 화면 오른쪽 위에 지금 동작 중인 정책(옮기기·꽂기)과 시각을 표시한다.
+
+1. 2단계 정책, 소켓 정위치, 수평 시드 211, 성공(10.7초)
+2. 기존 최종 ACT, 소켓 −x 2 mm, 수평 시드 232, 걸린 채 손을 펴 실패(14초까지 표시)
+3. 2단계 정책, 같은 조건, 걸린 뒤 복구해 성공(16.4초)
