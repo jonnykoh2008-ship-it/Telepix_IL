@@ -124,7 +124,7 @@ python -m scripts.eval.evaluate_act_world --world v2 --checkpoint build/v2c/act.
 
 v2 월드에서는 ACT만 학습·평가했다. BC는 v2 시연으로 다시 학습하지 않았으므로, 아래 v1 비교 결과를 v2 결과와 같은 조건으로 비교하지 않는다.
 
-이 문서는 모델 A(단일 ACT, A-v1·A-v2)를 다룬다. 모델 B(2단계 ACT: 옮기기 정책 + 꽂기 정책)의 구현은 [two_stage.md](two_stage.md)에 따로 정리했다.
+이 문서는 모델 A(단일 ACT, A-v1·A-v2)를 다룬다. 모델 B(이송 정책 + 삽입 정책)의 구현은 [two_stage.md](two_stage.md)에 따로 정리했다.
 
 ## 원본 작업(v1) 기록
 

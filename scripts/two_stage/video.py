@@ -1,4 +1,4 @@
-"""Videos for the two-stage policy (moving policy A + inserting policy B).
+"""Videos for model B (transfer policy + insertion policy; code names A / B).
 
     MUJOCO_GL=egl python -m scripts.two_stage.video
 
@@ -19,15 +19,15 @@ from scripts.two_stage import b_policy as B
 from scripts.two_stage import collect as C
 from scripts.two_stage import eval_final_act as FA
 
-LABEL = {"A": "옮기기 정책", "B": "꽂기 정책"}
+LABEL = {"A": "이송 정책", "B": "삽입 정책"}
 CLIPS = [
     # name, runner, seed, pose, socket (mm), caption, max seconds shown
     ("two_stage_lying_nominal", "two", 211, "lying", (0.0, 0.0),
-     "2단계 정책 · 수평 시작 · 소켓 정위치 · 성공", 30.0),
-    ("two_stage_lying_socket_final_act", "final", 232, "lying", (-2.0, 0.0),
-     "기존 최종 ACT · 수평 시작 · 소켓 2 mm 이동 · 걸린 채 손을 펴 실패", 14.0),
-    ("two_stage_lying_socket_recovery", "two", 232, "lying", (-2.0, 0.0),
-     "2단계 정책 · 같은 조건 · 걸린 뒤 복구해 성공", 30.0),
+     "모델 B · 수평 시작 · 소켓 기본 위치 · 성공", 30.0),
+    ("two_stage_lying_socket_final_act", "final", 332, "lying", (2.0, 0.0),
+     "A-v2 · 수평 시작 · 소켓 x +2 mm 이동 · 걸린 채 그리퍼를 열어 실패", 14.0),
+    ("two_stage_lying_socket_recovery", "two", 332, "lying", (2.0, 0.0),
+     "모델 B · 같은 조건 · 걸림 복구를 거쳐 성공 (복구 확인 사례: 수평 성공 10건 중 6건)", 30.0),
 ]
 
 

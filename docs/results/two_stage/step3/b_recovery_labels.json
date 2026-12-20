@@ -1,0 +1,121 @@
+{
+ "232 (-2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 16.36,
+  "recovery_ticks": 0,
+  "recovery_labels": {},
+  "recovery_xy_path_mm": 0.0
+ },
+ "211 (-2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 27.24,
+  "recovery_ticks": 412,
+  "recovery_labels": {
+   "S4/release": 8,
+   "S4/retouch": 10,
+   "S4/drag": 106,
+   "S4/entry": 8,
+   "S4/peck": 280
+  },
+  "recovery_xy_path_mm": 26.5
+ },
+ "406 (2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 12.36,
+  "recovery_ticks": 0,
+  "recovery_labels": {},
+  "recovery_xy_path_mm": 0.0
+ },
+ "332 (2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 15.0,
+  "recovery_ticks": 113,
+  "recovery_labels": {
+   "S4/release": 10,
+   "S4/retouch": 10,
+   "S4/drag": 79,
+   "S4/entry": 14
+  },
+  "recovery_xy_path_mm": 12.2
+ },
+ "211 (0.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 10.72,
+  "recovery_ticks": 0,
+  "recovery_labels": {},
+  "recovery_xy_path_mm": 0.0
+ },
+ "232 (0.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 10.6,
+  "recovery_ticks": 0,
+  "recovery_labels": {},
+  "recovery_xy_path_mm": 0.0
+ },
+ "211 (2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 15.16,
+  "recovery_ticks": 113,
+  "recovery_labels": {
+   "S4/release": 5,
+   "S4/retouch": 8,
+   "S4/drag": 87,
+   "S4/entry": 6,
+   "S4/peck": 7
+  },
+  "recovery_xy_path_mm": 10.9
+ },
+ "232 (2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 11.44,
+  "recovery_ticks": 0,
+  "recovery_labels": {},
+  "recovery_xy_path_mm": 0.0
+ },
+ "235 (2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 17.0,
+  "recovery_ticks": 155,
+  "recovery_labels": {
+   "S4/release": 8,
+   "S4/retouch": 10,
+   "S4/drag": 105,
+   "S4/peck": 26,
+   "S4/entry": 6
+  },
+  "recovery_xy_path_mm": 15.8
+ },
+ "332 (-2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 20.8,
+  "recovery_ticks": 257,
+  "recovery_labels": {
+   "S4/release": 6,
+   "S4/retouch": 2,
+   "S4/drag": 24,
+   "S4/peck": 221,
+   "S4/entry": 4
+  },
+  "recovery_xy_path_mm": 13.4
+ },
+ "393 (-2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 14.12,
+  "recovery_ticks": 88,
+  "recovery_labels": {
+   "S4/release": 12,
+   "S4/retouch": 14,
+   "S4/drag": 55,
+   "S4/peck": 3,
+   "S4/entry": 4
+  },
+  "recovery_xy_path_mm": 7.3
+ },
+ "406 (-2.0, 0.0)": {
+  "outcome": "success",
+  "seconds": 13.04,
+  "recovery_ticks": 0,
+  "recovery_labels": {},
+  "recovery_xy_path_mm": 0.0
+ }
+}

@@ -1,6 +1,6 @@
 # 탐색 기반 삽입 시나리오(S0~S4) 검토용 인계 문서
 
-작성 2026-12-18 17:30 KST · 브랜치 `search-insertion` · 구현 [expert_search.py](../pih/expert/expert_search.py), [sensing.py](../pih/sim/sensing.py)
+작성 2026-12-18 17:30 KST · 브랜치 `search-insertion`(작성 당시 작업 브랜치, 원격에는 없음. 내용은 `v1`·`main`에 포함) · 구현 [expert_search.py](../pih/expert/expert_search.py), [sensing.py](../pih/sim/sensing.py)
 
 ## 1. 목적과 전제
 
